@@ -15443,6 +15443,142 @@ async fn release_schedules_also_refresh_airing_series_with_a_page() {
 
 #[actix_web::test]
 #[ignore = "requires test DB"]
+async fn a_series_tracked_after_an_untracked_refresh_keeps_the_tracked_cadence() {
+    // On 2026-11-29 a series refreshed while nobody tracked it was added to a
+    // library at 07:03 and then waited out the untracked day-long cadence
+    // until 12:20, which the stale-schedule alert reported as a failure.
+    use cinetrack::services::release_schedule::{
+        sync_tracked_release_schedules, ReleaseScheduleOptions,
+    };
+    use cinetrack::services::tmdb::TmdbService;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let detail = r#"{"id": 951001, "name": "Show", "original_name": "Show",
+        "status": "Returning Series", "genres": [], "episode_run_time": [30],
+        "vote_average": 7.0,
+        "seasons": [{"id": 9510011, "season_number": 1, "name": "Season 1",
+                     "episode_count": 1, "air_date": "2026-01-01"}],
+        "next_episode_to_air": {"season_number": 1},
+        "last_episode_to_air": {"season_number": 1}}"#;
+    let season = r#"{"episodes": [{"episode_number": 1, "name": "E1", "air_date": "2026-01-01"}]}"#;
+    // Only the series that is tracked, airing and older than the tracked
+    // cadence may be asked for.
+    let responses = vec![
+        ("/tv/951001?", detail.to_string()),
+        ("/tv/951001/season/1?", season.to_string()),
+    ];
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let upstream = actix_web::rt::spawn(async move {
+        for (expected_path, body) in responses {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = vec![0_u8; 4096];
+            let read = stream.read(&mut request).await.unwrap();
+            let line = String::from_utf8_lossy(&request[..read]).to_string();
+            assert!(
+                line.starts_with(&format!("GET {expected_path}")),
+                "expected {expected_path}, got {}",
+                line.lines().next().unwrap_or_default()
+            );
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+        }
+    });
+
+    let pool = setup_pool().await;
+    clean_db(&pool).await;
+    let user_id = sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO users (username, email) VALUES ('cadence', 'cadence@mailbox.dev') RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    // tmdb_id, status, library status (None: untracked), hours since the last
+    // success. Every one was scheduled on the untracked cadence: next attempt
+    // a day after its last success, so none is due by that alone.
+    let seeds: [(i32, &str, Option<&str>, i32); 5] = [
+        (951001, "Returning Series", Some("watching"), 7),
+        (951002, "Returning Series", Some("watching"), 2),
+        (951003, "Ended", Some("watching"), 7),
+        (951004, "Returning Series", None, 7),
+        (951005, "Returning Series", Some("dropped"), 7),
+    ];
+    for (tmdb_id, status, library, hours_ago) in seeds {
+        let media_id = sqlx::query_scalar::<_, Uuid>(
+            r#"INSERT INTO media (tmdb_id, media_type, title, status, metadata_level, popularity)
+            VALUES ($1, 'tv', 'Seed', $2, 'detail', 10.0) RETURNING id"#,
+        )
+        .bind(tmdb_id)
+        .bind(status)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        if let Some(library) = library {
+            sqlx::query("INSERT INTO user_media (user_id, media_id, status) VALUES ($1, $2, $3)")
+                .bind(user_id)
+                .bind(media_id)
+                .bind(library)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        sqlx::query(
+            r#"INSERT INTO release_schedule_sync_state
+                (media_id, outcome, consecutive_failures, last_attempt_at, next_attempt_at, last_success_at)
+            VALUES ($1, 'success', 0,
+                    NOW() - make_interval(hours => $2),
+                    NOW() - make_interval(hours => $2) + INTERVAL '24 hours',
+                    NOW() - make_interval(hours => $2))"#,
+        )
+        .bind(media_id)
+        .bind(hours_ago)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let mut config = test_config();
+    config.tmdb_base_url = format!("http://{address}");
+    let tmdb = TmdbService::new(&config);
+    let summary = sync_tracked_release_schedules(
+        &pool,
+        &tmdb,
+        ReleaseScheduleOptions {
+            budget: 10,
+            request_delay: std::time::Duration::ZERO,
+        },
+    )
+    .await
+    .unwrap();
+    // Before waiting on the server: if nothing was selected it never gets a
+    // request, and waiting would hang instead of failing.
+    assert_eq!(summary.selected, 1);
+    assert_eq!(summary.succeeded, 1);
+    upstream.await.unwrap();
+
+    // Refreshed now, and back on the tracked six-hour cadence.
+    let (age, cadence) = sqlx::query_as::<_, (f64, f64)>(
+        r#"SELECT EXTRACT(EPOCH FROM (NOW() - s.last_success_at))::float8,
+                  EXTRACT(EPOCH FROM (s.next_attempt_at - s.last_attempt_at))::float8 / 3600
+        FROM release_schedule_sync_state s JOIN media m ON m.id = s.media_id
+        WHERE m.tmdb_id = 951001"#,
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(
+        age < 60.0,
+        "951001 was not refreshed: last success {age}s ago"
+    );
+    assert_eq!(cadence.round() as i64, 6);
+}
+
+#[actix_web::test]
+#[ignore = "requires test DB"]
 async fn a_shared_title_unfurls_with_its_poster() {
     let pool = setup_pool().await;
     clean_db(&pool).await;

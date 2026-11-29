@@ -64,6 +64,10 @@ and release versions follow semantic versioning.
 
 ### Fixed
 
+- A series added to a library soon after it was refreshed as an untracked
+  title waited up to a day for its next schedule refresh. It now follows the
+  six-hour cadence of tracked series from the moment it is tracked, so its
+  calendar and release alerts are never more than about six hours behind.
 - Plan to Watch changes persist from touch-sized discovery cards on iOS/WebKit.
 - Mobile web logout consistently lands on the clean sign-in route.
 - Report dialogs trap keyboard focus, close with Escape, and restore focus to

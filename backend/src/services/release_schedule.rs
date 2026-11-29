@@ -241,6 +241,11 @@ struct ReleaseScheduleCandidate {
     tracked: bool,
 }
 
+/// How often a tracked series that is still airing is refreshed. `candidates`
+/// holds such a title to it even when its last refresh was scheduled on the
+/// untracked, day-long cadence, so the two must not drift apart.
+const TRACKED_AIRING_REFRESH_HOURS: i32 = 6;
+
 fn success_delay(candidate: &ReleaseScheduleCandidate) -> chrono::Duration {
     // Nobody is waiting on these for a notification; a day is fresh enough
     // for a weekly list, and it keeps three thousand series inside the budget.
@@ -262,7 +267,7 @@ fn success_delay(candidate: &ReleaseScheduleCandidate) -> chrono::Duration {
     }) {
         chrono::Duration::days(7)
     } else {
-        chrono::Duration::hours(6)
+        chrono::Duration::hours(i64::from(TRACKED_AIRING_REFRESH_HOURS))
     }
 }
 
@@ -355,6 +360,13 @@ async fn mark_failure(
 /// for the coming week, because nothing refreshed a series nobody followed.
 /// Those are taken most popular first; at a day apart, the 3,127 airing then
 /// needed about 130 refreshes an hour against a budget of 200.
+///
+/// A series refreshed while nobody tracked it comes back in a day. If someone
+/// adds it in between, waiting out that day leaves a tracked title's schedule
+/// up to 24 hours old, so a tracked, still-airing series is also due once its
+/// last success is older than the tracked cadence. On 2026-11-29 a series added
+/// at 07:03 waited until 12:20 that way, and the stale-schedule alert fired
+/// for the whole wait although every run had succeeded.
 async fn candidates(
     pool: &PgPool,
     budget: u32,
@@ -387,7 +399,20 @@ async fn candidates(
                 END AS tracked
             FROM media
             LEFT JOIN release_schedule_sync_state state ON state.media_id = media.id
-            WHERE state.next_attempt_at IS NULL OR state.next_attempt_at <= NOW()
+            WHERE state.next_attempt_at IS NULL
+               OR state.next_attempt_at <= NOW()
+               OR (
+                   state.outcome = 'success'
+                   AND media.media_type = 'tv'
+                   AND LOWER(COALESCE(media.status, '')) NOT IN ('ended', 'canceled')
+                   AND state.last_success_at <= NOW() - make_interval(hours => $2)
+                   AND EXISTS (
+                       SELECT 1
+                       FROM user_media tracked
+                       WHERE tracked.media_id = media.id
+                         AND tracked.status <> 'dropped'
+                   )
+               )
         )
         SELECT id, tmdb_id, media_type, status, release_date, consecutive_failures, tracked
         FROM due
@@ -407,6 +432,7 @@ async fn candidates(
         LIMIT $1"#,
     )
     .bind(i64::from(budget))
+    .bind(TRACKED_AIRING_REFRESH_HOURS)
     .fetch_all(pool)
     .await
 }
