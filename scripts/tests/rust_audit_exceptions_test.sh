@@ -59,6 +59,31 @@ for advisory in ${ignored[@]+"${ignored[@]}"}; do
         echo "note: cargo tree unavailable offline; $advisory checked against the manifest only" >&2
       fi
       ;;
+    RUSTSEC-2026-0594)
+      # cookie's nonce reuse is in PrivateJar, which only its `private`
+      # feature compiles, and only bites a process that forks.
+      actix_line="$(grep -E '^actix-web = ' "$MANIFEST" || true)"
+      [[ -n "$actix_line" ]] || fail "no actix-web dependency line in backend/Cargo.toml"
+      case "$actix_line" in
+        *secure-cookies*) fail "actix-web enables secure-cookies, which compiles cookie's PrivateJar ($advisory)" ;;
+      esac
+      if grep -rqE '\bfork\s*\(|daemoniz|nix::unistd::fork' "$ROOT_DIR/backend/src"; then
+        fail "the backend now forks; private cookie nonces could repeat ($advisory)"
+      fi
+      cookie_features=""
+      if command -v cargo >/dev/null 2>&1; then
+        if ! cookie_features="$(cd "$ROOT_DIR/backend" && cargo tree --offline -e features -i cookie 2>/dev/null)"; then
+          cookie_features=""
+        fi
+      fi
+      if [[ -n "$cookie_features" ]]; then
+        if printf '%s\n' "$cookie_features" | grep -qE 'cookie feature "(private|secure)"'; then
+          fail "cookie's private feature is enabled in the built tree ($advisory)"
+        fi
+      else
+        echo "note: cargo tree unavailable offline; $advisory checked against the manifest only" >&2
+      fi
+      ;;
     *)
       fail "$advisory has no justification check here; add one or remove the ignore"
       ;;

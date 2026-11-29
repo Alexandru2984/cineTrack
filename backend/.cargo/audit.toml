@@ -27,6 +27,27 @@ ignore = [
     # puts sqlx-sqlite or libsqlite3-sys into the built tree. The exception
     # check builds the tree and fails if either appears.
     "RUSTSEC-2026-0459",
+
+    # cookie 0.16.2: private cookie nonces can repeat in processes that fork
+    # (RUSTSEC-2026-0594, 2026-11-23).
+    #
+    # The flaw is in `PrivateJar::add` and `PrivateJar::add_original`, which
+    # exist only with cookie's `private` feature. Here cookie comes from
+    # actix-web's `cookies` feature, which enables `percent-encode` and nothing
+    # else; actix-web's own `secure-cookies` is the feature that would turn on
+    # `private`, and it is off. The one cookie this server sets, the refresh
+    # token, is a plain HttpOnly cookie. Independently, the advisory needs a
+    # process that calls fork() and then adds private cookies in more than one
+    # child, and the server never forks.
+    #
+    # Cannot be lifted by upgrading: the fix is cookie 0.18.3, and actix-web
+    # 4.20.0, the latest, still requires cookie ^0.16. Remove this once
+    # actix-web moves to a fixed cookie.
+    #
+    # Invalidated by: enabling actix-web's `secure-cookies`, anything that
+    # turns on cookie's `private` (or `secure`) feature, or the backend forking.
+    # The exception check asserts all three.
+    "RUSTSEC-2026-0594",
 ]
 
 # RUSTSEC-2026-0258 (h2: unbounded empty DATA frames) used to be ignored here.

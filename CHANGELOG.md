@@ -76,6 +76,11 @@ and release versions follow semantic versioning.
 
 ### Security
 
+- cookie RUSTSEC-2026-0594 (2026-11-23) is accepted after review: the nonce
+  reuse is in private, encrypted cookies, which this build does not compile,
+  and it needs a server that forks, which this one does not. actix-web 4.20,
+  the latest, still requires the affected cookie 0.16. A check fails if
+  secure cookies are ever enabled or the server starts forking.
 - url moves to 2.5.9, which fixes RUSTSEC-2026-0592 (published on
   2026-11-20): `Url::origin()` could overflow the stack on nested `blob:`
   URLs.
