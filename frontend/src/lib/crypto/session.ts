@@ -2,6 +2,8 @@
  *
  *  Everything the server sees here is opaque to it: wrapped key material and
  *  the parameters needed to reproduce the wrapping key, never the key. */
+import axios from 'axios';
+
 import api from '@/lib/api';
 // Loaded on demand. This module is reached from the initial route — the app
 // asks on startup whether this device holds keys — while the primitives it uses
@@ -233,10 +235,17 @@ export async function fetchPeerKeys(username: string): Promise<PeerPublicKeys | 
       `/encryption/keys/${encodeURIComponent(username)}`,
     );
     return response.data;
-  } catch {
-    // A peer with no published keys is the ordinary case during rollout, not an
-    // error: the conversation simply stays in plain text.
-    return null;
+  } catch (error) {
+    // A peer with no published keys is the ordinary case, and the directory
+    // says so with a 404: the conversation stays in plain text.
+    //
+    // Only a 404. Every failure used to read as "no keys" — a 503 during a
+    // deploy, a rate limit, a dropped connection — and the answer was cached
+    // for five minutes, during which messages to someone who does have keys
+    // went out as plain text. Anything else is an error the sender sees and
+    // retries, never a quiet downgrade.
+    if (axios.isAxiosError(error) && error.response?.status === 404) return null;
+    throw error;
   }
 }
 

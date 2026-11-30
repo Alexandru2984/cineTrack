@@ -21,7 +21,7 @@ deletable in-app; the aggregate counters alone cannot identify an account.
 | **Name / username** | Yes | Yes | Account, app functionality | Public display name, chosen by the user. |
 | **App activity — watch history** | Yes | Yes | App functionality | The core feature: what the user marked watched. |
 | **App activity — other (reactions, ratings, lists)** | Optional | No | App functionality | Only what the user creates. |
-| **Personal info — other in-app messages** | Optional | No | App functionality, safety | Direct messages the user chooses to send to a mutual follower. Messages are stored by Văzute and are not end-to-end encrypted. |
+| **Personal info — other in-app messages** | Optional | No | App functionality, safety | Direct messages the user chooses to send to a mutual follower. When both accounts have set up encryption, messages are end-to-end encrypted and Văzute stores only ciphertext it cannot read; until then they are stored in a form Văzute can read. A reported message is disclosed to moderators by the reporter. |
 | **App activity — app interactions** | Optional | No | Analytics | Successful use of a fixed set of optional features is counted only in aggregate, without a user/device identifier or free-form property. |
 | **Photos** (profile avatar) | Optional | No | Account management, app functionality | Only the single profile picture the user explicitly chooses. |
 | **Device ID** (push token) | Optional | No | Send notifications | Only if the user enables release notifications. |

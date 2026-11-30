@@ -250,34 +250,54 @@ export function readMessage(
   return decryptEnvelope(message.id, message, identity, trustedSigningKey, thread);
 }
 
+/** Read the newest message of a conversation, for the list.
+ *
+ *  Judged exactly as the thread view judges it. A preview used to skip both
+ *  checks — the list carried neither the commitment nor the signature — and so
+ *  drew precisely what the thread refuses to: a message whose commitment does
+ *  not open, which its recipient can never report, and text nothing places
+ *  with its supposed author. Abuse sent that way was visible in the list and
+ *  hidden, unreportably, in the thread.
+ *
+ *  `selfId` is the reader's account. The key an incoming message is checked
+ *  against is the peer's current directory key, carried in the list for that
+ *  purpose; an outgoing one is checked against the reader's own. */
 export function readConversationPreview(
   conversation: MessageConversation,
   identity: IdentityKeyPair | null,
+  selfId: string | null = null,
 ): MessageContent {
   if (conversation.last_message_body !== null && conversation.last_message_body !== undefined) {
     return { kind: 'plain', text: conversation.last_message_body };
   }
-  // A preview is not a report, and it is not an attribution either. The list
-  // response carries neither the commitment nor the signature, and fetching a
-  // directory entry per row to check one would cost a request per conversation.
-  // So both verdicts come back absent, and they stay absent rather than
-  // hardening into a `false` the thread view would later believe.
-  //
-  // The consequence, stated plainly: a message the thread view would refuse to
-  // draw still appears as a one-line preview in the list. Closing that needs
-  // the peer keys the list does not have.
+  const incoming = conversation.last_message_sender_id === conversation.user_id;
+  let trustedSigningKey: Uint8Array | null = null;
+  try {
+    if (!incoming) {
+      trustedSigningKey = identity?.signingPublicKey ?? null;
+    } else if (conversation.peer_signing_public_key) {
+      trustedSigningKey = fromHex(conversation.peer_signing_public_key);
+    }
+  } catch {
+    // A key that does not decode checks nothing, and is reported as unchecked
+    // rather than as a pass.
+  }
   return decryptEnvelope(
     conversation.last_message_id,
     {
+      sender_id: conversation.last_message_sender_id,
       ciphertext: conversation.last_message_ciphertext,
       nonce: conversation.last_message_nonce,
       sender_ephemeral_key: conversation.last_message_sender_ephemeral_key,
       sender_copy: conversation.last_message_sender_copy,
-      franking_commitment: null,
+      franking_commitment: conversation.last_message_franking_commitment ?? null,
+      franking_signature: conversation.last_message_franking_signature ?? null,
+      client_nonce: conversation.last_message_client_nonce ?? null,
+      sender_signing_key: conversation.last_message_sender_signing_key ?? null,
     },
     identity,
-    null,
-    null,
+    trustedSigningKey,
+    selfId ? { selfId, peerId: conversation.user_id } : null,
   );
 }
 

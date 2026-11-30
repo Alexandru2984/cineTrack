@@ -418,6 +418,9 @@ async fn export_account_data(
             "Another export is already running; try again in a moment".to_string(),
         )
     })?;
+    let _place = crate::utils::password::claim_password_request(
+        crate::middleware::rate_limit::client_ip(&req),
+    )?;
 
     let user = sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = $1")
         .bind(user_id)
@@ -912,6 +915,9 @@ async fn delete_account(
 ) -> Result<HttpResponse, AppError> {
     let user_id = require_auth(&req).await?;
     body.validate()?;
+    let _place = crate::utils::password::claim_password_request(
+        crate::middleware::rate_limit::client_ip(&req),
+    )?;
 
     let user = sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = $1")
         .bind(user_id)
@@ -927,13 +933,12 @@ async fn delete_account(
     )
     .await?;
 
-    let mut tx = pool.begin().await?;
-    let user = sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = $1 FOR UPDATE")
-        .bind(user_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| AppError::NotFound("User not found".to_string()))?;
-
+    // Stored objects first, and outside the transaction. This used to run with
+    // the account row locked, so a slow object store held a database
+    // connection — out of a pool of twenty — for as long as its calls took,
+    // several of them at up to thirty seconds each. Before the delete rather
+    // than after it, so a store that cannot be reached still refuses the request
+    // instead of deleting the account and leaving its picture behind.
     if let Some(store) = storage.get_ref() {
         store
             .delete_avatar_variants(user_id)
@@ -947,6 +952,21 @@ async fn delete_account(
     } else if user.avatar_url.is_some() {
         return Err(AppError::ServiceUnavailable(
             "Stored account data could not be deleted. Try again later.".to_string(),
+        ));
+    }
+
+    let mut tx = pool.begin().await?;
+    let current = sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = $1 FOR UPDATE")
+        .bind(user_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound("User not found".to_string()))?;
+    // A picture uploaded between the cleanup above and this lock would outlive
+    // the account. Rare — it takes a second device racing the delete — and
+    // refusing costs only a retry, which then removes the new one too.
+    if current.avatar_url != user.avatar_url {
+        return Err(AppError::Conflict(
+            "Your profile changed while it was being deleted. Try again.".to_string(),
         ));
     }
 

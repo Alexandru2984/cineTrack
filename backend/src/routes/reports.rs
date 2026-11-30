@@ -187,6 +187,12 @@ async fn create_report(
     body: web::Json<CreateReportRequest>,
 ) -> Result<HttpResponse, AppError> {
     let reporter_id = require_auth(&req).await?;
+    // Every report lands in a person's queue, and an unconfirmed account costs
+    // nothing to make. Twenty a day each was the only limit on how many a
+    // script could file. Nobody with a real reason is held back: messaging and
+    // following already require a confirmed address, so anyone who has
+    // received a message has one.
+    crate::services::auth::require_verified_email(pool.get_ref(), reporter_id).await?;
     body.validate()?;
     let data = body.into_inner();
     // Borrowed rather than moved: the franking path below needs the rest of

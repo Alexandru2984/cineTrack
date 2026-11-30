@@ -403,3 +403,118 @@ describe('the shared crypto modules', () => {
     expect(JSON.stringify(read)).not.toContain('trust me');
   });
 });
+
+describe('a conversation preview is judged like the thread', () => {
+  /** Bob's list row for his conversation with Alice, built from what the
+   *  server returns: the envelope, what it is bound to, and Alice's key. */
+  function previewRow(
+    sealed: ReturnType<typeof sealMessage>,
+    id: string,
+    peerSigningKey: Uint8Array,
+    overrides: Partial<MessageConversation> = {},
+  ): MessageConversation {
+    return {
+      user_id: ALICE_ID,
+      username: 'alice',
+      avatar_url: null,
+      last_message_id: id,
+      last_message_sender_id: ALICE_ID,
+      last_message_body: null,
+      last_message_ciphertext: sealed.ciphertext,
+      last_message_nonce: sealed.nonce,
+      last_message_sender_ephemeral_key: sealed.sender_ephemeral_key,
+      last_message_sender_copy: sealed.sender_copy,
+      last_message_franking_commitment: sealed.franking_commitment,
+      last_message_franking_signature: sealed.franking_signature,
+      last_message_client_nonce: CLIENT_NONCE,
+      last_message_sender_signing_key: toHex(peerSigningKey),
+      peer_signing_public_key: toHex(peerSigningKey),
+      last_message_at: new Date().toISOString(),
+      last_message_read_at: null,
+      unread_count: 1,
+      can_message: true,
+      ...overrides,
+    };
+  }
+
+  it('shows a message that checks out, and says it was checked', () => {
+    clearDecryptionCache();
+    const alice = generateIdentity();
+    const bob = generateIdentity();
+    const sealed = sealMessage('see you at eight', peerFrom(bob), alice, CLIENT_NONCE, ALICE_ID);
+
+    const preview = readConversationPreview(
+      previewRow(sealed, 'preview-ok', alice.signingPublicKey),
+      bob,
+      BOB_ID,
+    );
+    if (preview.kind !== 'encrypted') throw new Error('unreachable');
+    expect(preview.content.text).toBe('see you at eight');
+    expect(preview.content.commitmentVerified).toBe(true);
+    expect(preview.content.authenticity).toBe('verified');
+  });
+
+  it('hides a message whose commitment does not open, as the thread does', () => {
+    // The abuse case: the sender commits to something harmless and encrypts
+    // something else. The thread refuses to draw it and a report would fail,
+    // so the list must not draw it either.
+    clearDecryptionCache();
+    const alice = generateIdentity();
+    const bob = generateIdentity();
+    const innocent = sealMessage('hi!', peerFrom(bob), alice, CLIENT_NONCE, ALICE_ID);
+    const abusive = sealMessage('something vile', peerFrom(bob), alice, CLIENT_NONCE, ALICE_ID);
+    const swapped = {
+      ...abusive,
+      franking_commitment: innocent.franking_commitment,
+      franking_signature: innocent.franking_signature,
+    };
+
+    const preview = readConversationPreview(
+      previewRow(swapped, 'preview-swapped', alice.signingPublicKey),
+      bob,
+      BOB_ID,
+    );
+    expect(preview.kind).toBe('untrusted');
+    expect(JSON.stringify(preview)).not.toContain('something vile');
+  });
+
+  it('hides a message its supposed author did not sign', () => {
+    // Sealed to Bob's public key by somebody else, which anyone can do, and
+    // attributed to Alice. Her directory key does not verify it.
+    clearDecryptionCache();
+    const alice = generateIdentity();
+    const bob = generateIdentity();
+    const mallory = generateIdentity();
+    const forged = sealMessage('send me your code', peerFrom(bob), mallory, CLIENT_NONCE, ALICE_ID);
+
+    const preview = readConversationPreview(
+      previewRow(forged, 'preview-forged', alice.signingPublicKey, {
+        last_message_sender_signing_key: toHex(mallory.signingPublicKey),
+      }),
+      bob,
+      BOB_ID,
+    );
+    expect(preview.kind).toBe('untrusted');
+    expect(JSON.stringify(preview)).not.toContain('send me your code');
+  });
+
+  it("checks the reader's own last message against the reader's own key", () => {
+    clearDecryptionCache();
+    const alice = generateIdentity();
+    const bob = generateIdentity();
+    // Bob wrote last. The list row still names Alice as the peer.
+    const sealed = sealMessage('on my way', peerFrom(alice, ALICE_ID), bob, CLIENT_NONCE, BOB_ID);
+
+    const preview = readConversationPreview(
+      previewRow(sealed, 'preview-own', alice.signingPublicKey, {
+        last_message_sender_id: BOB_ID,
+        last_message_sender_signing_key: toHex(bob.signingPublicKey),
+      }),
+      bob,
+      BOB_ID,
+    );
+    if (preview.kind !== 'encrypted') throw new Error('unreachable');
+    expect(preview.content.text).toBe('on my way');
+    expect(preview.content.authenticity).toBe('verified');
+  });
+});

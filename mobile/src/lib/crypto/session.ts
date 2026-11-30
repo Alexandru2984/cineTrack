@@ -5,6 +5,7 @@
 import { getRandomBytes } from 'expo-crypto';
 
 import { apiRequest } from '@/lib/api';
+import { ApiError } from '@/lib/http';
 import {
   DEFAULT_KDF_COST,
   SALT_BYTES,
@@ -229,10 +230,17 @@ export async function fetchPeerKeys(username: string): Promise<PeerPublicKeys | 
     return await apiRequest<PeerPublicKeys>(
       `/encryption/keys/${encodeURIComponent(username)}`,
     );
-  } catch {
-    // A peer with no published keys is the ordinary case during rollout, not an
-    // error: the conversation simply stays in plain text.
-    return null;
+  } catch (error) {
+    // A peer with no published keys is the ordinary case, and the directory
+    // says so with a 404: the conversation stays in plain text.
+    //
+    // Only a 404. Every failure used to read as "no keys" — a 503 during a
+    // deploy, a rate limit, no signal — and the answer was cached for five
+    // minutes, during which messages to someone who does have keys went out as
+    // plain text. Anything else is an error the sender sees and retries, never
+    // a quiet downgrade.
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
   }
 }
 

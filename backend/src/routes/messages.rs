@@ -175,12 +175,16 @@ async fn list_conversations(
         SELECT
             peer.id AS user_id,
             peer.username,
-            CASE WHEN EXISTS(
-                SELECT 1 FROM user_blocks block
-                WHERE
-                    (block.blocker_id = $1 AND block.blocked_id = peer.id)
-                    OR (block.blocker_id = peer.id AND block.blocked_id = $1)
-            ) THEN NULL ELSE peer.avatar_url END AS avatar_url,
+            -- The profile's rule, not a looser one: a history of messages is not
+            -- a follow, and a private account's picture is for its followers.
+            CASE
+                WHEN peer_blocked.is_blocked THEN NULL
+                WHEN peer.is_public OR EXISTS(
+                    SELECT 1 FROM follows
+                    WHERE follower_id = $1 AND following_id = peer.id AND status = 'accepted'
+                ) THEN peer.avatar_url
+                ELSE NULL
+            END AS avatar_url,
             latest.id AS last_message_id,
             latest.sender_id AS last_message_sender_id,
             latest.body AS last_message_body,
@@ -188,6 +192,16 @@ async fn list_conversations(
             latest.nonce AS last_message_nonce,
             latest.sender_ephemeral_key AS last_message_sender_ephemeral_key,
             latest.sender_copy AS last_message_sender_copy,
+            -- What the thread view checks before it draws a message, so the
+            -- preview can check the same: the commitment, the signature and what
+            -- it is bound to, and the peer's directory key to verify it under.
+            -- The key is withheld across a block, as the directory withholds it.
+            latest.franking_commitment AS last_message_franking_commitment,
+            latest.franking_signature AS last_message_franking_signature,
+            latest.client_nonce AS last_message_client_nonce,
+            latest.sender_signing_key AS last_message_sender_signing_key,
+            CASE WHEN peer_blocked.is_blocked THEN NULL
+                 ELSE peer_keys.signing_public_key END AS peer_signing_public_key,
             latest.created_at AS last_message_at,
             latest.read_at AS last_message_read_at,
             latest.unread_count,
@@ -209,6 +223,15 @@ async fn list_conversations(
             ) AS can_message
         FROM message_rows latest
         JOIN users peer ON peer.id = latest.peer_id
+        LEFT JOIN user_identity_keys peer_keys ON peer_keys.user_id = peer.id
+        CROSS JOIN LATERAL (
+            SELECT EXISTS(
+                SELECT 1 FROM user_blocks block
+                WHERE
+                    (block.blocker_id = $1 AND block.blocked_id = peer.id)
+                    OR (block.blocker_id = peer.id AND block.blocked_id = $1)
+            ) AS is_blocked
+        ) peer_blocked
         WHERE latest.row_number = 1
         ORDER BY latest.created_at DESC, latest.id DESC
         LIMIT $2 OFFSET $3"#,
@@ -271,6 +294,26 @@ async fn get_thread(
     }
     if is_blocked {
         peer.avatar_url = None;
+    } else if peer.avatar_url.is_some() {
+        // A private account's picture is for its followers, here as on its
+        // profile. Having written to each other once is not a follow: an account
+        // that removes a follower and changes its picture should not have the
+        // new one handed to them by an old conversation.
+        let visible = sqlx::query_scalar::<_, bool>(
+            r#"SELECT users.is_public OR EXISTS(
+                SELECT 1 FROM follows
+                WHERE follower_id = $1 AND following_id = users.id AND status = 'accepted'
+            )
+            FROM users WHERE users.id = $2"#,
+        )
+        .bind(user_id)
+        .bind(peer.id)
+        .fetch_optional(pool.get_ref())
+        .await?
+        .unwrap_or(false);
+        if !visible {
+            peer.avatar_url = None;
+        }
     }
 
     let cursor = params

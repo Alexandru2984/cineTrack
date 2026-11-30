@@ -16,6 +16,8 @@ import { EncryptionGate } from '@/components/EncryptionGate';
 import { LoadingSpinner } from '@/components/LoadingSpinner';
 import { ReportDialog } from '@/components/ReportDialog';
 import {
+  EncryptionDowngradeError,
+  PeerKeyChangedError,
   useMarkMessageThreadRead,
   useMessageConversations,
   useMessageThread,
@@ -129,7 +131,7 @@ function ConversationRow({
   t: (key: string, params?: Record<string, string | number>) => string;
 }) {
   const identity = useEncryptionStore((state) => state.identity);
-  const content = readConversationPreview(conversation, identity);
+  const content = readConversationPreview(conversation, identity, currentUserId ?? null);
   const text = previewText(content, t);
   const preview =
     conversation.last_message_sender_id === currentUserId ? `${t('messages.you')}: ${text}` : text;
@@ -412,7 +414,13 @@ function MessagesContent({ username }: { username: string }) {
     const nonce = retry?.body === normalizedBody ? retry.nonce : createClientNonce();
     setRetry({ body: normalizedBody, nonce });
     sendMessage.mutate(
-      { username, body: normalizedBody, clientNonce: nonce },
+      {
+        username,
+        body: normalizedBody,
+        clientNonce: nonce,
+        peerId: currentThread?.user.id,
+        expectEncrypted: threadIsEncrypted,
+      },
       {
         onSuccess: () => {
           setBody('');
@@ -692,7 +700,11 @@ function MessagesContent({ username }: { username: string }) {
                 </div>
                 {sendMessage.error ? (
                   <p className="mt-1 text-xs text-[hsl(var(--destructive))]" role="alert">
-                    {getApiErrorMessage(sendMessage.error, t('messages.sendError'))}
+                    {sendMessage.error instanceof EncryptionDowngradeError
+                      ? t('messages.encryptionUnconfirmed')
+                      : sendMessage.error instanceof PeerKeyChangedError
+                        ? t('messages.peerKeyChanged')
+                        : getApiErrorMessage(sendMessage.error, t('messages.sendError'))}
                   </p>
                 ) : null}
                 <p className="mt-1 flex items-start gap-1.5 text-[10px] leading-4 text-[hsl(var(--muted-foreground))]">

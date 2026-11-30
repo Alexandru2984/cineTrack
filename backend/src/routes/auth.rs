@@ -279,6 +279,10 @@ async fn change_password(
 ) -> Result<HttpResponse, AppError> {
     let user_id = require_auth(&req).await?;
     body.validate()?;
+    // Every route that runs Argon2 takes a place in the per-address share, not
+    // only sign-in: the four workers are shared by everyone, and a signed-in
+    // account repeating its own correct password was otherwise uncapped.
+    let _place = password::claim_password_request(client_ip(&req))?;
     breach.ensure_not_breached(&body.new_password).await?;
     let client = client_info(&req);
     let security = services::auth::SecurityContext {
@@ -325,6 +329,11 @@ async fn reset_password(
     body: web::Json<ResetPasswordRequest>,
 ) -> Result<HttpResponse, AppError> {
     body.validate()?;
+    let _place = password::claim_password_request(client_ip(&req))?;
+    // The link first, then the password. Checking the password against the
+    // breach corpus is an outbound request, and it used to run for any token at
+    // all, so anyone could make the server call out without holding a link.
+    services::auth::ensure_reset_token_usable(pool.get_ref(), &body.token).await?;
     breach.ensure_not_breached(&body.new_password).await?;
     let client = client_info(&req);
     let security = services::auth::SecurityContext {
@@ -358,6 +367,7 @@ async fn request_email_change(
 ) -> Result<HttpResponse, AppError> {
     let user_id = require_auth(&req).await?;
     body.validate()?;
+    let _place = password::claim_password_request(client_ip(&req))?;
     let client = client_info(&req);
     let security = services::auth::SecurityContext {
         email_service: email_service.get_ref(),
@@ -419,6 +429,7 @@ async fn setup_two_factor(
 ) -> Result<HttpResponse, AppError> {
     let user_id = require_auth(&req).await?;
     body.validate()?;
+    let _place = password::claim_password_request(client_ip(&req))?;
     let setup =
         services::auth::setup_two_factor(pool.get_ref(), config.get_ref(), user_id, &body.password)
             .await?;
@@ -459,6 +470,7 @@ async fn disable_two_factor(
 ) -> Result<HttpResponse, AppError> {
     let user_id = require_auth(&req).await?;
     body.validate()?;
+    let _place = password::claim_password_request(client_ip(&req))?;
     let client = client_info(&req);
     let security = services::auth::SecurityContext {
         email_service: email_service.get_ref(),

@@ -123,6 +123,19 @@ mkdir -p "$STATE_DIR"
 
 say() { printf '[%s] %s\n' "$(date -u +%FT%TZ)" "$1" >&2; }
 
+# One run at a time, whoever starts it. Cron already wraps this in `flock -n`,
+# but a run started by hand skipped that, and two runs share one build worktree:
+# the second removes it from under the first's build. Held on its own file —
+# not cron's — so the cron wrapper's lock does not refuse its own child. A dry
+# run reads nothing the lock protects, so it does not wait for one.
+if (( DRY_RUN == 0 )); then
+  exec {deploy_lock}>"$STATE_DIR/auto_deploy.lock"
+  if ! flock -n "$deploy_lock"; then
+    say "another deploy run is in progress; leaving it to finish"
+    exit 0
+  fi
+fi
+
 # Emitted for the node exporter textfile collector that already serves
 # `deploy_drift.prom`, so a deploy that fails overnight raises an alert instead
 # of waiting to be found in a log file.

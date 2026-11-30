@@ -79,6 +79,10 @@ export const ro: Dictionary = {
     placeholder: 'Scrie un mesaj',
     send: 'Trimite',
     sendError: 'Mesajul nu a putut fi trimis. Încearcă din nou pentru o retrimitere sigură.',
+    encryptionUnconfirmed:
+      'Cheile de criptare ale acestei persoane nu au putut fi confirmate, așa că mesajul nu a fost trimis. Încearcă din nou peste câteva momente.',
+    peerKeyChanged:
+      'Cheia de criptare a acestei persoane s-a schimbat, iar cheia nouă nu a fost acceptată pe acest dispozitiv, așa că mesajul nu a fost trimis. Compară numărul de siguranță sau acceptă cheia nouă de mai sus, apoi trimite din nou.',
     sent: 'Trimis',
     read: 'Citit',
     reportMessage: 'Raportează acest mesaj',

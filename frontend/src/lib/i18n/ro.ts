@@ -302,6 +302,10 @@ export const ro: Dictionary = {
     placeholder: 'Scrie un mesaj…',
     send: 'Trimite mesajul',
     sendError: 'Mesajul nu a putut fi trimis',
+    encryptionUnconfirmed:
+      'Cheile de criptare ale acestei persoane nu au putut fi confirmate, așa că mesajul nu a fost trimis. Încearcă din nou peste câteva momente.',
+    peerKeyChanged:
+      'Cheia de criptare a acestei persoane s-a schimbat, iar cheia nouă nu a fost acceptată pe acest dispozitiv, așa că mesajul nu a fost trimis. Compară numărul de siguranță sau acceptă cheia nouă de mai sus, apoi trimite din nou.',
     privacyNotice:
       'Această conversație nu este criptată cap-coadă, pentru că nu ambele conturi au criptarea activată. Văzute stochează aceste mesaje și le poate citi, iar un mesaj raportat poate fi analizat pentru siguranță.',
     unavailable: 'Mesageria nu este disponibilă',

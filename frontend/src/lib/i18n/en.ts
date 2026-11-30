@@ -300,6 +300,10 @@ export const en = {
     placeholder: 'Write a message…',
     send: 'Send message',
     sendError: 'The message could not be sent',
+    encryptionUnconfirmed:
+      "This contact's encryption keys could not be confirmed, so the message was not sent. Try again in a moment.",
+    peerKeyChanged:
+      "This contact's encryption key changed and the new one has not been accepted on this device, so the message was not sent. Compare the safety number or accept the new key above, then send again.",
     privacyNotice:
       'This conversation is not end-to-end encrypted, because encryption is not set up on both accounts. Văzute stores these messages and can read them, and a reported message can be reviewed for safety.',
     unavailable: 'Messaging is unavailable',

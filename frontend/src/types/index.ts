@@ -494,6 +494,13 @@ export interface MessageConversation {
   last_message_nonce?: string | null;
   last_message_sender_ephemeral_key?: string | null;
   last_message_sender_copy?: string | null;
+  last_message_franking_commitment?: string | null;
+  last_message_franking_signature?: string | null;
+  last_message_client_nonce?: string | null;
+  last_message_sender_signing_key?: string | null;
+  /** The peer's current directory signing key, which an incoming preview is
+   *  verified under. Absent when they have none, or across a block. */
+  peer_signing_public_key?: string | null;
   last_message_at: string;
   last_message_read_at: string | null;
   unread_count: number;

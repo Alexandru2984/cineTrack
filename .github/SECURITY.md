@@ -8,7 +8,7 @@ latest deployed release; older releases are not supported separately.
 ## Report a vulnerability privately
 
 Do not open a public issue for a suspected vulnerability. Email
-[984.alexmihai@gmail.com](mailto:984.alexmihai@gmail.com) with:
+[postmaster@micutu.com](mailto:postmaster@micutu.com) with:
 
 - the affected URL, API route, app version, or source revision;
 - reproducible steps and the security impact;
