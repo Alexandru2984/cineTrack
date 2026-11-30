@@ -39,3 +39,31 @@ jobs:
         uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
         with:
           category: "/language:javascript-typescript"
+
+  # Workflows get their own job rather than a matrix entry: "Analyze JS/TS" is a
+  # required check by name, and a matrix would rename it. actionlint in CI checks
+  # that a workflow is well-formed; this looks for what it cannot — untrusted
+  # input reaching a `run:` step, over-broad tokens, and unpinned actions.
+  analyze-workflows:
+    name: Analyze workflows
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read # Read workflow metadata for CodeQL analysis.
+      contents: read # Checkout and analyze repository contents.
+      security-events: write # Upload CodeQL results to code scanning.
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          languages: actions
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          category: "/language:actions"

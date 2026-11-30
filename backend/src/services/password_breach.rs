@@ -45,6 +45,16 @@ impl BreachChecker {
         }
     }
 
+    /// A checker that asks `range_base_url` instead of the public API, so a
+    /// test can see whether a lookup was made at all.
+    #[doc(hidden)]
+    pub fn with_range_base_url(config: &Config, range_base_url: impl Into<String>) -> Self {
+        Self {
+            range_base_url: range_base_url.into(),
+            ..Self::new(config)
+        }
+    }
+
     pub fn is_enabled(&self) -> bool {
         self.client.is_some()
     }

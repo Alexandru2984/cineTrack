@@ -161,7 +161,10 @@ function ConversationRow({
   const t = useT();
   const unread = conversation.unread_count > 0;
   const identity = useEncryptionStore((state) => state.identity);
-  const text = previewText(readConversationPreview(conversation, identity), t);
+  const text = previewText(
+    readConversationPreview(conversation, identity, currentUserId ?? null),
+    t,
+  );
   const preview =
     conversation.last_message_sender_id === currentUserId ? `${t('messages.you')}: ${text}` : text;
 

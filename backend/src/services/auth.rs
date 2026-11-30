@@ -521,7 +521,7 @@ pub async fn refresh_token(
     .execute(&mut *tx)
     .await?;
 
-    cap_active_refresh_tokens(&mut *tx, user.id).await?;
+    cap_active_refresh_tokens(&mut tx, user.id).await?;
     tx.commit().await?;
 
     let resp = AuthResponse {
@@ -714,6 +714,35 @@ pub async fn forgot_password(
 
     tokio::time::sleep_until(respond_at).await;
     Ok(())
+}
+
+/// Refuse a reset link that cannot succeed, before any of the expensive work.
+///
+/// The route checks the new password against the breach corpus, an outbound
+/// request, and then hashes it. Both used to run for any string shaped like a
+/// token, so a caller holding no link at all could make the server call out on
+/// demand. This answers exactly what `reset_password` would for a link that is
+/// unknown, spent or expired, and takes no lock: the reset itself re-checks
+/// under `FOR UPDATE`, so a link consumed in between is still refused there.
+pub async fn ensure_reset_token_usable(pool: &PgPool, token: &str) -> Result<(), AppError> {
+    let refused = || AppError::BadRequest("Invalid or expired reset token".to_string());
+    if !jwt::is_valid_refresh_token(token) {
+        return Err(refused());
+    }
+    let usable = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (
+             SELECT 1 FROM password_reset_tokens
+             WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at >= NOW()
+         )",
+    )
+    .bind(jwt::hash_refresh_token(token))
+    .fetch_one(pool)
+    .await?;
+    if usable {
+        Ok(())
+    } else {
+        Err(refused())
+    }
 }
 
 /// Complete a password reset using a one-time token. Consumes the token, sets
@@ -1081,6 +1110,30 @@ pub async fn confirm_email_change(
         }
         Err(error) => return Err(error.into()),
     }
+    // Links already mailed to the address being replaced. A reset link is the
+    // one that matters: it was a way into the account for whoever reads the old
+    // inbox, which is often exactly the inbox being moved away from, and it
+    // stayed good for its full hour after the move. A verification link is
+    // harmless by now — confirming just marked the account verified — but it
+    // was sent to an address the account no longer has, so it goes too.
+    //
+    // Not `cancel_pending_credential_actions`: that also switches off the
+    // calendar feed and push registrations, which is right for recovering an
+    // account and wrong for moving an address.
+    sqlx::query(
+        "UPDATE password_reset_tokens SET consumed_at = NOW()
+         WHERE user_id = $1 AND consumed_at IS NULL",
+    )
+    .bind(stored.user_id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE email_verification_tokens SET consumed_at = NOW()
+         WHERE user_id = $1 AND consumed_at IS NULL",
+    )
+    .bind(stored.user_id)
+    .execute(&mut *tx)
+    .await?;
     security_activity::record_in_transaction(
         &mut tx,
         stored.user_id,
@@ -1738,7 +1791,7 @@ async fn issue_token_pair(
         config.jwt_expiry_minutes,
     )?;
 
-    cap_active_refresh_tokens(&mut *tx, user.id).await?;
+    cap_active_refresh_tokens(&mut tx, user.id).await?;
     security_activity::record_in_transaction(
         &mut tx,
         user.id,
@@ -2038,27 +2091,44 @@ pub async fn logout_all_sessions(
     Ok(())
 }
 
-async fn cap_active_refresh_tokens<'e, E>(executor: E, user_id: Uuid) -> Result<(), AppError>
-where
-    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
-{
+async fn cap_active_refresh_tokens(
+    tx: &mut Transaction<'_, Postgres>,
+    user_id: Uuid,
+) -> Result<(), AppError> {
     // The cap is on sessions (families), not on rows. A retry inside the refresh
     // grace window mints a second live token in the same family, and counting
     // rows let a burst of those retries push every other device off the account.
-    sqlx::query(
-        r#"DELETE FROM refresh_tokens
+    //
+    // An evicted session is ended the way any other is, not merely forgotten.
+    // Deleting only its live row left three things behind: its access token,
+    // still good for up to fifteen minutes while the session no longer appeared
+    // in the list the owner revokes from; and its rotated rows, so a retry of
+    // the token it had just rotated past fell inside the grace window and
+    // brought the session back. Every row of the family goes, consumed ones
+    // included, so any token it ever held is simply unknown — a clean 401, never
+    // the reuse alarm. Recording the family as revoked instead would have turned
+    // that same retry into the alarm, and signed every other device out over a
+    // session this cap ended on purpose.
+    let evicted = sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT family_id FROM refresh_tokens
         WHERE user_id = $1 AND consumed_at IS NULL AND revoked_at IS NULL
-          AND family_id NOT IN (
-            SELECT family_id FROM refresh_tokens
-            WHERE user_id = $1 AND consumed_at IS NULL AND revoked_at IS NULL
-            GROUP BY family_id
-            ORDER BY max(created_at) DESC
-            LIMIT 5
-        )"#,
+        GROUP BY family_id
+        ORDER BY max(created_at) DESC
+        OFFSET 5"#,
     )
     .bind(user_id)
-    .execute(executor)
+    .fetch_all(&mut **tx)
     .await?;
+    if evicted.is_empty() {
+        return Ok(());
+    }
+
+    sqlx::query("DELETE FROM refresh_tokens WHERE user_id = $1 AND family_id = ANY($2)")
+        .bind(user_id)
+        .bind(&evicted)
+        .execute(&mut **tx)
+        .await?;
+    revocation::revoke_sessions(tx, &evicted).await?;
 
     Ok(())
 }

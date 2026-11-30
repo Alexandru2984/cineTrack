@@ -32,6 +32,41 @@ def alter_statements(source: str) -> list[tuple[str, str]]:
     return [(m.group(1), m.group(2)) for m in pattern.finditer(source)]
 
 
+ROOT = SCRIPT.parent.parent
+CONFIG = ROOT / "backend" / "src" / "config.rs"
+MAIN = ROOT / "backend" / "src" / "main.rs"
+# Batch jobs cron may have running at once inside the server's container.
+CONCURRENT_BATCH_JOBS = 2
+
+
+def connection_budget_errors(source: str) -> list[str]:
+    """The application role must fit the server's pool and the batch jobs.
+
+    The batch modes connect as the same role from inside the same container.
+    With the role limit equal to the server's pool, a busy server left them
+    nothing to connect with.
+    """
+    errors: list[str] = []
+    app_limits = re.findall(
+        r"'(?:CREATE|ALTER) ROLE %I[^']*CONNECTION LIMIT (\d+)',\s*:'app_role'", source
+    )
+    if not app_limits:
+        return ["no CONNECTION LIMIT found for the application role"]
+    server = re.search(r'bounded_env\("DATABASE_MAX_CONNECTIONS", (\d+)_u32', CONFIG.read_text())
+    batch = re.search(r"const BATCH_POOL_CONNECTIONS: u32 = (\d+);", MAIN.read_text())
+    if not server or not batch:
+        return ["could not read the server pool default or the batch pool size"]
+    # Each batch job: its pool plus the job lock's detached connection.
+    needed = int(server.group(1)) + CONCURRENT_BATCH_JOBS * (int(batch.group(1)) + 1)
+    for limit in {int(value) for value in app_limits}:
+        if limit < needed:
+            errors.append(
+                f"application role CONNECTION LIMIT {limit} is below the {needed} the server "
+                f"pool and {CONCURRENT_BATCH_JOBS} batch jobs can open"
+            )
+    return errors
+
+
 def main() -> int:
     source = SCRIPT.read_text(encoding="utf-8")
     statements = alter_statements(source)
@@ -51,6 +86,8 @@ def main() -> int:
             errors.append(
                 f"{setting} is applied to the migration role; a long migration would be killed"
             )
+
+    errors.extend(connection_budget_errors(source))
 
     if errors:
         for error in errors:

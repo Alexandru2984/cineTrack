@@ -21,6 +21,8 @@ import { EmptyState, ErrorState, LoadingState } from '@/components/screen-state'
 import { UserAvatar } from '@/components/user-avatar';
 import { radius, spacing } from '@/constants/theme';
 import {
+  EncryptionDowngradeError,
+  PeerKeyChangedError,
   useMarkMessageThreadRead,
   useMessageThread,
   useSendMessage,
@@ -255,7 +257,13 @@ export default function MessageThreadScreen() {
     const nonce = nonceForMessage(normalizedBody, retry, () => Crypto.randomUUID());
     setRetry({ body: normalizedBody, nonce });
     sendMessage.mutate(
-      { username, body: normalizedBody, clientNonce: nonce },
+      {
+        username,
+        body: normalizedBody,
+        clientNonce: nonce,
+        peerId: currentThread.user.id,
+        expectEncrypted: threadIsEncrypted,
+      },
       {
         onSuccess: () => {
           setBody('');
@@ -456,7 +464,11 @@ export default function MessageThreadScreen() {
         </View>
         {sendMessage.error ? (
           <AppText variant="caption" style={[styles.sendError, { color: theme.danger }]}>
-            {getErrorMessage(sendMessage.error, t('messages.sendError'))}
+            {sendMessage.error instanceof EncryptionDowngradeError
+              ? t('messages.encryptionUnconfirmed')
+              : sendMessage.error instanceof PeerKeyChangedError
+                ? t('messages.peerKeyChanged')
+                : getErrorMessage(sendMessage.error, t('messages.sendError'))}
           </AppText>
         ) : null}
       </KeyboardAvoidingView>

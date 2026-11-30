@@ -41,6 +41,10 @@ const CALENDAR_FEED_LOG_EXCLUDE_REGEX: &str = r"^/api/calendar/feed/";
 const METRICS_LOG_EXCLUDE_REGEX: &str = r"^/metrics$";
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
+/// Connections a batch run may open. Each job is sequential; the second is for
+/// headroom, and a job lock holds one more outside the pool.
+const BATCH_POOL_CONNECTIONS: u32 = 2;
+
 #[derive(Clone, Copy)]
 enum RunMode {
     Serve,
@@ -184,7 +188,17 @@ async fn main() -> std::io::Result<()> {
         log::error!("Failed to initialize password verification: {error:?}");
         std::io::Error::other("failed to initialize password verification")
     })?;
-    let pool = db::create_pool(&config.database_url, config.database_max_connections).await;
+    // The batch modes run inside the server's container, as the server's
+    // database role, while the server is up — and the role allows twenty
+    // connections, which is the server's whole pool. They do their work one
+    // query at a time (plus the connection a job lock holds), so a wide pool only
+    // let a busy hour of theirs compete with the API for the same twenty.
+    let max_connections = if matches!(mode, RunMode::Serve) {
+        config.database_max_connections
+    } else {
+        BATCH_POOL_CONNECTIONS
+    };
+    let pool = db::create_pool(&config.database_url, max_connections).await;
 
     if config.is_production() {
         db::ensure_runtime_role_is_restricted(&pool)

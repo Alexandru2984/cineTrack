@@ -107,15 +107,20 @@ fi
   printf "\\set migration_role '%s'\n" "$MIGRATION_ROLE"
   printf "\\set migration_password '%s'\n" "$MIGRATION_PASSWORD"
   cat <<'SQL'
+-- The connection limit has to hold the server's pool (DATABASE_MAX_CONNECTIONS,
+-- 20) and the batch jobs cron starts inside the same container as the same
+-- role (two pooled connections each, plus one held by the job lock). At 20 it
+-- held the server's pool and nothing else, so a busy server refused the batch
+-- jobs and a batch job could push a busy server into its acquire timeout.
 SELECT format(
-    'CREATE ROLE %I LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 20',
+    'CREATE ROLE %I LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 30',
     :'app_role', :'app_password'
 )
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'app_role')
 \gexec
 
 SELECT format(
-    'ALTER ROLE %I WITH LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 20',
+    'ALTER ROLE %I WITH LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 30',
     :'app_role', :'app_password'
 )
 \gexec

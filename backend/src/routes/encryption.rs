@@ -105,6 +105,9 @@ async fn publish_keys(
                 "Replacing your encryption keys requires your account password".to_string(),
             )
         })?;
+        let _place = crate::utils::password::claim_password_request(
+            crate::middleware::rate_limit::client_ip(&req),
+        )?;
         crate::services::auth::confirm_sensitive_action(
             pool.get_ref(),
             &config,
@@ -246,6 +249,13 @@ async fn rewrap_key_backup(
 ) -> Result<HttpResponse, AppError> {
     let user_id = require_auth(&req).await?;
     body.validate()?;
+    // This route verifies a password on a ten-a-second edge allowance, and a
+    // signed-in account that keeps sending its own correct password is never
+    // locked out. Without a share of the Argon2 workers, one account held all
+    // four and sign-in answered "busy" for everyone.
+    let _place = crate::utils::password::claim_password_request(
+        crate::middleware::rate_limit::client_ip(&req),
+    )?;
     let data = body.into_inner();
     data.recovery_kdf
         .validate_cost()

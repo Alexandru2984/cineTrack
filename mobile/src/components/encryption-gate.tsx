@@ -10,6 +10,7 @@ import {
   useRestoreEncryption,
   useSetupEncryption,
 } from '@/hooks/use-encryption';
+import { useSensitiveScreen } from '@/hooks/use-sensitive-screen';
 import { useT } from '@/hooks/use-t';
 import { useTheme } from '@/hooks/use-theme';
 import {
@@ -45,6 +46,11 @@ export function RecoveryCode({
 }) {
   const t = useT();
   const theme = useTheme();
+  // The one secret that opens every message this account will ever receive,
+  // on screen at the exact moment people switch apps to save it. Guarded like
+  // the two-factor recovery codes in settings: no screenshots, and hidden from
+  // the app-switcher snapshot whenever the app leaves the foreground.
+  const concealed = useSensitiveScreen(true);
 
   return (
     <Panel>
@@ -55,9 +61,15 @@ export function RecoveryCode({
       <AppText variant="caption" style={{ color: theme.mutedText }}>
         {body ?? t('encryption.recoveryBody')}
       </AppText>
-      <AppText selectable style={[styles.code, { backgroundColor: theme.background }]}>
-        {code}
-      </AppText>
+      {concealed ? (
+        <AppText muted style={[styles.code, { backgroundColor: theme.background }]}>
+          {t('settings.hiddenBackground')}
+        </AppText>
+      ) : (
+        <AppText selectable style={[styles.code, { backgroundColor: theme.background }]}>
+          {code}
+        </AppText>
+      )}
       {/* Selectable rather than copyable: a clipboard dependency for one
           button is not worth carrying, and a recovery code that sits in the
           clipboard is not obviously an improvement anyway. */}
@@ -127,6 +139,9 @@ function RestoreForm() {
 
   const options = hasPasswordCopy ? (['password', 'recovery'] as const) : (['recovery'] as const);
   const active = hasPasswordCopy ? kind : 'recovery';
+  // Typing the recovery code back in puts the same secret on screen; guard
+  // the screen for as long as there is something in the field.
+  useSensitiveScreen(secret.length > 0);
 
   const errorMessage = () => {
     if (restore.error instanceof WrongSecretError) return t('encryption.wrongSecret');
@@ -183,6 +198,13 @@ function RestoreForm() {
         placeholderTextColor={theme.mutedText}
         secureTextEntry={active === 'password'}
         autoCapitalize="none"
+        // Kept out of the keyboard's learned words and suggestions. A recovery
+        // code is kept out of autofill too, which would otherwise store it; the
+        // account password is left to the password manager that holds it.
+        autoCorrect={false}
+        spellCheck={false}
+        autoComplete={active === 'password' ? 'current-password' : 'off'}
+        importantForAutofill={active === 'password' ? 'auto' : 'no'}
         value={secret}
         onChangeText={setSecret}
         style={[styles.input, { borderColor: theme.border, color: theme.text }]}

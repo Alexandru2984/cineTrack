@@ -30,7 +30,8 @@ process on a host that runs twenty-odd unrelated containers.
 
 **A mode fix is not a rotation.** Tightening permissions stops future reads; it
 does nothing about reads that already happened. Any credential found exposed is
-compromised until rotated — see the R2 row below.
+compromised until rotated — and a rotation is not finished until the old
+credential is seen to fail (see "Closed: the exposed R2 key" below).
 
 ## Per-secret impact and procedure
 
@@ -52,21 +53,25 @@ way to read any backup and currently lives on the same host it protects. Keep a
 copy off-host (a password-manager entry is enough) so a host loss does not take
 the backups with it. See `docs/backup-credentials.md`.
 
-## Pending: R2 runtime key
+## Closed: the exposed R2 key (2026-11-30)
 
 `r2_api_key.txt` in the repository root held a live R2 access key at mode 0644
-from 2026-08-12 until it was found and tightened to 0600. Treat that key as
-compromised and rotate it:
+from 2026-08-12 until it was found and tightened to 0600. `.env.prod` moved to a
+new runtime key on 2026-08-31, but the old token was never revoked: steps 5 and
+6 of the procedure were skipped, and the file sat in the tree with a working
+write-capable key until the 2026-11-30 audit validation tried it.
 
-1. Cloudflare dashboard → R2 → Manage API tokens → create a replacement scoped
-   to the `vazute` bucket only.
-2. Update `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` in `.env.prod`.
-3. `docker compose -f docker-compose.prod.yml up -d --force-recreate backend`
-4. Verify an avatar upload and a poster fetch still succeed.
-5. Revoke the old token in Cloudflare.
-6. Delete `r2_api_key.txt` — the value belongs in `.env.prod`, and a second
-   copy is a second thing to leak.
-7. `scripts/check_secret_hygiene.sh` to confirm the tree is clean.
+What closed it:
+
+1. The old Cloudflare account token (named `vazute-backup`, the one whose id was
+   the exposed access key) was set to **disabled** on 2026-11-30. A request
+   signed with it is now refused; avatar uploads and poster fetches with the
+   runtime key were re-verified afterwards.
+2. `r2_api_key.txt` was deleted.
+
+The lesson is the one in the procedure's order: a new key in `.env.prod` is not
+a rotation until the old one is revoked **and a request with it is seen to
+fail**. Check the refusal, not the dashboard.
 
 ## After any rotation
 

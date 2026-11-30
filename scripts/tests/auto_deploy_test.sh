@@ -697,6 +697,25 @@ else
   fail "a failed log archive blocked the deploy"
 fi
 
+# A run started while another holds the lock leaves it alone: no build, no
+# compose, no metrics — the worktree the first run is building from survives.
+mkdir -p "$WORK_DIR/state"
+exec {held_lock}>"$WORK_DIR/state/auto_deploy.lock"
+flock -n "$held_lock"
+out="$(run_deploy "$CODE_ONLY" "$BASE" "$GREEN" "$NO_STATUS" 1)"
+exec {held_lock}>&-
+if [[ -z "$out" && ! -s "$ACTIONS" ]]; then
+  pass "a second run waits out the one holding the lock instead of racing it"
+else
+  fail "a run started during another deployed anyway: '$out' / $(tr '\n' ' ' < "$ACTIONS")"
+fi
+out="$(run_deploy "$CODE_ONLY" "$BASE" "$GREEN" "$NO_STATUS" 1)"
+if is_state "$out" deployed; then
+  pass "the lock is free again once the other run ends"
+else
+  fail "a released lock still blocked the next run"
+fi
+
 if (( FAILURES > 0 )); then
   printf '\n%d contract(s) failed\n' "$FAILURES"
   exit 1

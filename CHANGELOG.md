@@ -80,6 +80,42 @@ and release versions follow semantic versioning.
 
 ### Security
 
+- From the 2026-11-30 audit validation:
+  - Confirming a new email address now cancels password-reset and
+    verification links sent to the old one.
+  - A message is sent in plain text only when the key directory answers 404
+    for the recipient. An outage, a timeout or a 5xx stops the send instead.
+    So does a 404 for a contact this device has pinned a key for, or for a
+    thread that already holds encrypted messages.
+  - A message is no longer sealed to a contact's changed key until the
+    change is accepted on this device. The warning above the thread used
+    to be the only safeguard; sending ignored it.
+  - Conversation previews are verified like the thread. A preview whose
+    signature or franking commitment does not check out is no longer shown.
+  - Every route that hashes a password now takes a per-address share of the
+    four hashing workers, not only sign-in and registration.
+  - A reset link is checked before the breach lookup.
+  - A sixth sign-in now evicts the oldest session's whole token family and
+    revokes its access token at once. A retry from that device is no longer
+    read as token theft, which used to sign out every other session.
+  - A private account's picture is no longer shown in an old conversation to
+    someone who no longer follows it.
+  - Reports require a verified email address.
+  - Batch modes (migrate, sync, cleanup) open two database connections, not
+    the server's twenty. The application role's connection limit is raised to
+    30, so a batch run alongside the server cannot exhaust it.
+  - On Android, the end-to-end encryption recovery code cannot be
+    screenshotted and is hidden from the app switcher. The restore field
+    keeps the code out of keyboard suggestions and autofill.
+  - Account deletion removes the avatar files before the database row. It is
+    refused if the avatar changes during the deletion.
+  - `auto_deploy.sh` holds its own lock, so a run started by hand cannot race
+    the cron run's build.
+  - The R2 key exposed in `r2_api_key.txt` was still valid three months after
+    its replacement. It is now disabled and the file is deleted.
+  - security.txt and SECURITY.md name the project's mailbox.
+  - CodeQL now also analyzes the GitHub Actions workflows.
+
 - cookie RUSTSEC-2026-0594 (2026-11-23) is accepted after review: the nonce
   reuse is in private, encrypted cookies, which this build does not compile,
   and it needs a server that forks, which this one does not. actix-web 4.20,

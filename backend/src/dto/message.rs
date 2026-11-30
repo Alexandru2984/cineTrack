@@ -296,8 +296,12 @@ pub struct ConversationResponse {
     /// would make the list useless for the thing a list is for: deciding which
     /// conversation to open.
     ///
-    /// The franking commitment is deliberately absent: a preview is not a
-    /// report, and the thread view carries it for the messages that are.
+    /// The commitment and signature come with it. They used to be left out on
+    /// the reasoning that a preview is not a report, and that missed what the
+    /// thread view uses them for: it refuses to draw a message whose
+    /// commitment does not open (abuse its recipient could never report) or
+    /// whose signature does not hold (text the server composed). Without them
+    /// the list drew exactly those messages, one line at a time.
     #[serde(serialize_with = "serialize_optional_hex")]
     #[sqlx(default)]
     pub last_message_ciphertext: Option<Vec<u8>>,
@@ -310,6 +314,23 @@ pub struct ConversationResponse {
     #[serde(serialize_with = "serialize_optional_hex")]
     #[sqlx(default)]
     pub last_message_sender_copy: Option<Vec<u8>>,
+    #[serde(serialize_with = "serialize_optional_hex")]
+    #[sqlx(default)]
+    pub last_message_franking_commitment: Option<Vec<u8>>,
+    #[serde(serialize_with = "serialize_optional_hex")]
+    #[sqlx(default)]
+    pub last_message_franking_signature: Option<Vec<u8>>,
+    #[sqlx(default)]
+    pub last_message_client_nonce: Option<Uuid>,
+    #[serde(serialize_with = "serialize_optional_hex")]
+    #[sqlx(default)]
+    pub last_message_sender_signing_key: Option<Vec<u8>>,
+    /// The peer's current signing key from the directory: the key the thread
+    /// view verifies their messages under. Absent when they have none, or
+    /// across a block.
+    #[serde(serialize_with = "serialize_optional_hex")]
+    #[sqlx(default)]
+    pub peer_signing_public_key: Option<Vec<u8>>,
     pub last_message_at: DateTime<Utc>,
     pub last_message_read_at: Option<DateTime<Utc>>,
     pub unread_count: i64,

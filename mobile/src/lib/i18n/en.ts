@@ -79,6 +79,10 @@ export const en = {
     placeholder: 'Write a message',
     send: 'Send',
     sendError: 'The message could not be sent. Try again to safely retry it.',
+    encryptionUnconfirmed:
+      "This contact's encryption keys could not be confirmed, so the message was not sent. Try again in a moment.",
+    peerKeyChanged:
+      "This contact's encryption key changed and the new one has not been accepted on this device, so the message was not sent. Compare the safety number or accept the new key above, then send again.",
     sent: 'Sent',
     read: 'Read',
     reportMessage: 'Report this message',

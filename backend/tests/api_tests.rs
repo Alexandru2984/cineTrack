@@ -113,10 +113,26 @@ fn create_app_with_config(
         InitError = (),
     >,
 > {
-    let tmdb_service = cinetrack::services::tmdb::TmdbService::new(&config);
-    let email_service = cinetrack::services::email::EmailService::new(&config);
     // Disabled outside production, so it never contacts the breach API in tests.
     let breach_checker = cinetrack::services::password_breach::BreachChecker::new(&config);
+    create_app_with_breach_checker(pool, config, breach_checker)
+}
+
+fn create_app_with_breach_checker(
+    pool: PgPool,
+    config: cinetrack::config::Config,
+    breach_checker: cinetrack::services::password_breach::BreachChecker,
+) -> App<
+    impl actix_web::dev::ServiceFactory<
+        actix_web::dev::ServiceRequest,
+        Config = (),
+        Response = actix_web::dev::ServiceResponse<impl actix_web::body::MessageBody>,
+        Error = actix_web::Error,
+        InitError = (),
+    >,
+> {
+    let tmdb_service = cinetrack::services::tmdb::TmdbService::new(&config);
+    let email_service = cinetrack::services::email::EmailService::new(&config);
 
     // No rate limiter in tests — actix-governor needs real peer_addr from TCP.
     // request_id + metrics mirror the production middleware stack.
@@ -902,8 +918,9 @@ async fn reports_are_validated_deduplicated_and_snapshot_server_content() {
     let pool = setup_pool().await;
     clean_db(&pool).await;
     let app = actix_test::init_service(create_app(pool.clone())).await;
+    // Reporting needs a confirmed address; the subject's state is irrelevant.
     let (reporter_token, _, reporter_id) =
-        register_unverified_user(&app, "reporter", "reporter@mailbox.dev", "Pass1234").await;
+        register_user(&app, "reporter", "reporter@mailbox.dev", "Pass1234").await;
     let (_, _, subject_id) =
         register_unverified_user(&app, "subject", "subject@mailbox.dev", "Pass1234").await;
     let reporter_id = Uuid::parse_str(&reporter_id).unwrap();
@@ -1347,8 +1364,7 @@ async fn report_submission_has_a_database_backed_daily_limit() {
     clean_db(&pool).await;
     let app = actix_test::init_service(create_app(pool.clone())).await;
     let (reporter_token, _, reporter_id) =
-        register_unverified_user(&app, "ratereporter", "ratereporter@mailbox.dev", "Pass1234")
-            .await;
+        register_user(&app, "ratereporter", "ratereporter@mailbox.dev", "Pass1234").await;
     let (_, _, subject_id) =
         register_unverified_user(&app, "ratesubject", "ratesubject@mailbox.dev", "Pass1234").await;
     let reporter_id = Uuid::parse_str(&reporter_id).unwrap();
@@ -19251,4 +19267,405 @@ async fn media_popularity_agrees_with_the_inventory_whichever_lands_first() {
     );
 
     pool.close().await;
+}
+
+// ── Findings from the 2026-11-30 audit validation ─────────────────────────
+
+/// A reset link mailed to the old address dies when the new one is confirmed.
+///
+/// The old inbox is often the one being moved away from, and its link used to
+/// stay good for its full hour after the move.
+#[actix_web::test]
+#[ignore = "requires test DB"]
+async fn confirming_a_new_address_cancels_a_reset_link_sent_to_the_old_one() {
+    let pool = setup_pool().await;
+    clean_db(&pool).await;
+    let app = actix_test::init_service(create_app(pool.clone())).await;
+
+    let (_, _, user_id) =
+        register_user(&app, "movinguser", "old-inbox@mailbox.dev", "Pass1234").await;
+    let user_uuid = Uuid::parse_str(&user_id).unwrap();
+    let reset_token = issue_reset_token(&pool, user_uuid).await;
+
+    let change_token = cinetrack::utils::jwt::generate_refresh_token();
+    sqlx::query(
+        r#"INSERT INTO email_change_tokens (user_id, new_email, token_hash, expires_at)
+        VALUES ($1, 'new-inbox@mailbox.dev', $2, NOW() + INTERVAL '1 hour')"#,
+    )
+    .bind(user_uuid)
+    .bind(cinetrack::utils::jwt::hash_refresh_token(&change_token))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let req = actix_test::TestRequest::post()
+        .uri("/api/auth/email/change/confirm")
+        .set_json(json!({ "token": change_token }))
+        .peer_addr(peer_addr())
+        .to_request();
+    assert_eq!(actix_test::call_service(&app, req).await.status(), 200);
+
+    let req = actix_test::TestRequest::post()
+        .uri("/api/auth/password/reset")
+        .set_json(json!({ "token": reset_token, "new_password": "Takeover9876" }))
+        .peer_addr(peer_addr())
+        .to_request();
+    assert_eq!(
+        actix_test::call_service(&app, req).await.status(),
+        400,
+        "a reset link sent to the replaced address must not work after the move"
+    );
+
+    // The owner's password is untouched, at the new address.
+    login_user(&app, "new-inbox@mailbox.dev", "Pass1234").await;
+}
+
+/// A sixth sign-in ends the oldest session cleanly.
+///
+/// Evicting it used to delete only its live row: its access token kept working,
+/// and a retry of a token it had rotated past was taken for theft and signed
+/// every other device out.
+#[actix_web::test]
+#[ignore = "requires test DB"]
+async fn a_session_pushed_out_by_the_cap_ends_without_taking_the_others() {
+    let pool = setup_pool().await;
+    clean_db(&pool).await;
+    let app = actix_test::init_service(create_app(pool.clone())).await;
+
+    let (_, first_refresh, _) =
+        register_user(&app, "capuser", "capuser@mailbox.dev", "Pass1234").await;
+    let refresh = |token: &str| {
+        actix_test::TestRequest::post()
+            .uri("/api/auth/refresh")
+            .set_json(json!({ "refresh_token": token }))
+            .peer_addr(peer_addr())
+            .to_request()
+    };
+    let me = |token: &str| {
+        actix_test::TestRequest::get()
+            .uri("/api/auth/me")
+            .insert_header(("Authorization", format!("Bearer {token}")))
+            .peer_addr(peer_addr())
+            .to_request()
+    };
+
+    // The first device rotates once, then sits on the token it rotated past
+    // long enough for a retry of it to fall outside the grace window.
+    let resp = actix_test::call_service(&app, refresh(&first_refresh)).await;
+    assert_eq!(resp.status(), 200);
+    let rotated_refresh = refresh_cookie_from_response(&resp);
+    let body: Value = actix_test::read_body_json(resp).await;
+    let first_access = body["access_token"].as_str().unwrap().to_string();
+    sqlx::query("UPDATE refresh_tokens SET created_at = created_at - INTERVAL '20 minutes'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE refresh_tokens SET consumed_at = NOW() - INTERVAL '10 minutes'
+         WHERE consumed_at IS NOT NULL",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        actix_test::call_service(&app, me(&first_access))
+            .await
+            .status(),
+        200
+    );
+
+    // Five more sign-ins; the fifth pushes the first device out.
+    let mut latest = (String::new(), String::new());
+    for _ in 0..5 {
+        latest = login_user(&app, "capuser@mailbox.dev", "Pass1234").await;
+    }
+
+    assert_eq!(
+        actix_test::call_service(&app, me(&first_access))
+            .await
+            .status(),
+        401,
+        "the evicted session's access token must stop working at once"
+    );
+    for token in [&first_refresh, &rotated_refresh] {
+        assert_eq!(
+            actix_test::call_service(&app, refresh(token))
+                .await
+                .status(),
+            401,
+            "no token the evicted session held may bring it back"
+        );
+    }
+
+    // And none of that was read as theft: the other sessions carry on.
+    assert_eq!(
+        actix_test::call_service(&app, me(&latest.0)).await.status(),
+        200
+    );
+    assert_eq!(
+        actix_test::call_service(&app, refresh(&latest.1))
+            .await
+            .status(),
+        200,
+        "a retry from the evicted device must not sign every other device out"
+    );
+    let live_families = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(DISTINCT family_id) FROM refresh_tokens
+         WHERE consumed_at IS NULL AND revoked_at IS NULL",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(live_families, 5);
+}
+
+/// A stand-in for the breach API's range endpoint that answers "not breached"
+/// and counts how often it was asked.
+fn breach_api_stub() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/range", listener.local_addr().unwrap());
+    let lookups = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = lookups.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = Vec::new();
+            let mut chunk = [0u8; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => request.extend_from_slice(&chunk[..read]),
+                }
+            }
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        }
+    });
+    (url, lookups)
+}
+
+/// A reset link that cannot succeed is refused before any password work.
+///
+/// The breach lookup used to run first, so every request with a made-up link
+/// cost an outbound call to the breach API (and the hashing after it). Nothing
+/// about the new password matters until the link is known to be good.
+#[actix_web::test]
+#[ignore = "requires test DB"]
+async fn a_reset_with_an_unknown_link_is_refused_before_the_password_is_judged() {
+    let pool = setup_pool().await;
+    clean_db(&pool).await;
+    let (breach_api, lookups) = breach_api_stub();
+    let config = cinetrack::config::Config {
+        breached_password_check: true,
+        ..test_config()
+    };
+    let checker = cinetrack::services::password_breach::BreachChecker::with_range_base_url(
+        &config, breach_api,
+    );
+    let app = actix_test::init_service(create_app_with_breach_checker(
+        pool.clone(),
+        config,
+        checker,
+    ))
+    .await;
+    let (_, _, user_id) =
+        register_user(&app, "resetorder", "resetorder@mailbox.dev", "Pass1234").await;
+    let before = lookups.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(before > 0, "registration should have consulted the stub");
+
+    let reset = |token: String| {
+        actix_test::TestRequest::post()
+            .uri("/api/auth/password/reset")
+            .set_json(json!({ "token": token, "new_password": "Unused-Password-42" }))
+            .peer_addr(peer_addr())
+            .to_request()
+    };
+
+    // A well-formed link nobody issued.
+    let resp =
+        actix_test::call_service(&app, reset(cinetrack::utils::jwt::generate_refresh_token()))
+            .await;
+    assert_eq!(resp.status(), 400);
+    let body: Value = actix_test::read_body_json(resp).await;
+    assert_eq!(body["message"], "Invalid or expired reset token");
+    assert_eq!(
+        lookups.load(std::sync::atomic::Ordering::SeqCst),
+        before,
+        "an unknown link must not reach the breach API"
+    );
+
+    // A real one does, which is what makes the count above mean something.
+    let token = issue_reset_token(&pool, Uuid::parse_str(&user_id).unwrap()).await;
+    assert_eq!(
+        actix_test::call_service(&app, reset(token)).await.status(),
+        200
+    );
+    assert_eq!(
+        lookups.load(std::sync::atomic::Ordering::SeqCst),
+        before + 1
+    );
+}
+
+/// The conversation list carries what a preview needs to be judged like the
+/// thread: the commitment, the signature and what it is bound to, and the
+/// peer's directory key.
+#[actix_web::test]
+#[ignore = "requires test DB"]
+async fn the_conversation_list_carries_what_a_preview_is_verified_with() {
+    let pool = setup_pool().await;
+    clean_db(&pool).await;
+    let app = actix_test::init_service(create_app(pool.clone())).await;
+
+    let (alice_token, _, alice_id) =
+        register_user(&app, "previewalice", "previewalice@mailbox.dev", "Pass1234").await;
+    let (bob_token, _, bob_id) =
+        register_user(&app, "previewbob", "previewbob@mailbox.dev", "Pass1234").await;
+    let alice = Uuid::parse_str(&alice_id).unwrap();
+    let bob = Uuid::parse_str(&bob_id).unwrap();
+    make_mutual_followers(&pool, alice, bob).await;
+    for token in [&alice_token, &bob_token] {
+        let req = actix_test::TestRequest::put()
+            .uri("/api/encryption/keys")
+            .insert_header(("Authorization", format!("Bearer {token}")))
+            .set_json(publish_keys_body(&"1".repeat(64)))
+            .peer_addr(peer_addr())
+            .to_request();
+        assert_eq!(actix_test::call_service(&app, req).await.status(), 200);
+    }
+
+    let client_nonce = Uuid::new_v4();
+    sqlx::query(
+        r#"INSERT INTO direct_messages
+            (sender_id, recipient_id, client_nonce, ciphertext, nonce,
+             sender_ephemeral_key, franking_commitment, franking_signature, sender_signing_key)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"#,
+    )
+    .bind(alice)
+    .bind(bob)
+    .bind(client_nonce)
+    .bind(vec![9u8; 64])
+    .bind(vec![8u8; 12])
+    .bind(vec![7u8; 32])
+    .bind(vec![6u8; 32])
+    .bind(vec![5u8; 64])
+    .bind(vec![0xbbu8; 32])
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let req = actix_test::TestRequest::get()
+        .uri("/api/messages")
+        .insert_header(("Authorization", format!("Bearer {bob_token}")))
+        .peer_addr(peer_addr())
+        .to_request();
+    let resp = actix_test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+    let list: Value = actix_test::read_body_json(resp).await;
+    let row = &list[0];
+    assert_eq!(row["last_message_franking_commitment"], "06".repeat(32));
+    assert_eq!(row["last_message_franking_signature"], "05".repeat(64));
+    assert_eq!(row["last_message_client_nonce"], client_nonce.to_string());
+    assert_eq!(row["last_message_sender_signing_key"], "bb".repeat(32));
+    assert_eq!(row["peer_signing_public_key"], "bb".repeat(32));
+}
+
+/// An old conversation does not hand out a private account's picture to
+/// someone who no longer follows it.
+#[actix_web::test]
+#[ignore = "requires test DB"]
+async fn a_conversation_does_not_show_a_private_picture_to_a_former_follower() {
+    let pool = setup_pool().await;
+    clean_db(&pool).await;
+    let app = actix_test::init_service(create_app(pool.clone())).await;
+
+    let (_, _, alice_id) =
+        register_user(&app, "avataralice", "avataralice@mailbox.dev", "Pass1234").await;
+    let (bob_token, _, bob_id) =
+        register_user(&app, "avatarbob", "avatarbob@mailbox.dev", "Pass1234").await;
+    let alice = Uuid::parse_str(&alice_id).unwrap();
+    let bob = Uuid::parse_str(&bob_id).unwrap();
+    make_mutual_followers(&pool, alice, bob).await;
+    sqlx::query(
+        "INSERT INTO direct_messages (sender_id, recipient_id, client_nonce, body)
+         VALUES ($1, $2, $3, 'hello')",
+    )
+    .bind(alice)
+    .bind(bob)
+    .bind(Uuid::new_v4())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let avatar = format!("https://vazute.com/api/assets/avatars/{alice}/0123456789abcdef.jpg");
+    sqlx::query("UPDATE users SET avatar_url = $2, is_public = FALSE WHERE id = $1")
+        .bind(alice)
+        .bind(&avatar)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let list_avatar = || async {
+        let req = actix_test::TestRequest::get()
+            .uri("/api/messages")
+            .insert_header(("Authorization", format!("Bearer {bob_token}")))
+            .peer_addr(peer_addr())
+            .to_request();
+        let list: Value = actix_test::call_and_read_body_json(&app, req).await;
+        list[0]["avatar_url"].clone()
+    };
+    let thread_avatar = || async {
+        let req = actix_test::TestRequest::get()
+            .uri("/api/messages/avataralice")
+            .insert_header(("Authorization", format!("Bearer {bob_token}")))
+            .peer_addr(peer_addr())
+            .to_request();
+        let thread: Value = actix_test::call_and_read_body_json(&app, req).await;
+        thread["user"]["avatar_url"].clone()
+    };
+
+    // A follower sees it.
+    assert_eq!(list_avatar().await, json!(avatar));
+    assert_eq!(thread_avatar().await, json!(avatar));
+
+    // Alice removes Bob as a follower. The history stays; the picture does not.
+    sqlx::query("DELETE FROM follows WHERE follower_id = $1 AND following_id = $2")
+        .bind(bob)
+        .bind(alice)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(list_avatar().await, Value::Null);
+    assert_eq!(thread_avatar().await, Value::Null);
+}
+
+/// Reports come from confirmed accounts only.
+#[actix_web::test]
+#[ignore = "requires test DB"]
+async fn an_unconfirmed_account_cannot_file_reports() {
+    let pool = setup_pool().await;
+    clean_db(&pool).await;
+    let app = actix_test::init_service(create_app(pool.clone())).await;
+
+    let (_, _, target_id) =
+        register_user(&app, "reporttarget", "reporttarget@mailbox.dev", "Pass1234").await;
+    let (token, _, _) =
+        register_unverified_user(&app, "freshbot", "freshbot@mailbox.dev", "Pass1234").await;
+
+    let req = actix_test::TestRequest::post()
+        .uri("/api/reports")
+        .insert_header(("Authorization", format!("Bearer {token}")))
+        .set_json(json!({
+            "target_type": "user",
+            "target_id": target_id,
+            "reason": "spam",
+        }))
+        .peer_addr(peer_addr())
+        .to_request();
+    assert_eq!(actix_test::call_service(&app, req).await.status(), 403);
+    let filed = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM user_reports")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(filed, 0);
 }
