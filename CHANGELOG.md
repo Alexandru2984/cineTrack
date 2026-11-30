@@ -101,6 +101,11 @@ and release versions follow semantic versioning.
   - A private account's picture is no longer shown in an old conversation to
     someone who no longer follows it.
   - Reports require a verified email address.
+  - An account that blocks you is no longer named to you. Your old
+    conversation with it stays readable and reportable, but it is shown as
+    "Unavailable account" with no picture or profile link. The same applies to
+    your block list and your account export. Before, all three showed its
+    current username, even after a rename.
   - A report on a private account keeps only what the reporter could see.
     Its bio and picture are no longer copied into moderation evidence for
     someone who is not a follower.

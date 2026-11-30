@@ -280,7 +280,12 @@ where
 #[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct ConversationResponse {
     pub user_id: Uuid,
+    /// The username, or a `~`-prefixed handle when this account has blocked
+    /// the viewer (`community_safety::hidden_handle`).
     pub username: String,
+    /// True when `username` is the handle rather than the account's name.
+    #[sqlx(default)]
+    pub identity_hidden: bool,
     pub avatar_url: Option<String>,
     pub last_message_id: Uuid,
     pub last_message_sender_id: Uuid,
@@ -340,8 +345,12 @@ pub struct ConversationResponse {
 #[derive(Debug, Serialize)]
 pub struct MessagePeerResponse {
     pub id: Uuid,
+    /// The username, or a `~`-prefixed handle when this account has blocked
+    /// the viewer (`community_safety::hidden_handle`).
     pub username: String,
     pub avatar_url: Option<String>,
+    /// True when `username` is the handle rather than the account's name.
+    pub identity_hidden: bool,
 }
 
 #[derive(Debug, Serialize)]

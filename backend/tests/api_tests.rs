@@ -19755,3 +19755,257 @@ async fn a_report_on_a_private_account_keeps_only_what_the_reporter_could_see() 
     assert_eq!(follower["bio"], "only for followers");
     assert!(follower["avatar_url"].as_str().is_some());
 }
+
+/// Somebody who blocks an account and then renames theirs is not findable by
+/// the account they blocked.
+///
+/// The blocked side keeps the conversation — they may be the one who was
+/// harassed, and need it to report — but not the blocker's identity. Before,
+/// the old conversation, the account export and (by blocking back) the block
+/// list all named the blocker by their current username.
+#[actix_web::test]
+#[ignore = "requires test DB"]
+async fn a_blocker_who_renames_is_not_named_to_the_account_they_blocked() {
+    let pool = setup_pool().await;
+    clean_db(&pool).await;
+    let app = actix_test::init_service(create_app(pool.clone())).await;
+
+    let (alice_token, _, alice_id) = register_user(
+        &app,
+        "renamingalice",
+        "renamingalice@mailbox.dev",
+        "Pass1234",
+    )
+    .await;
+    let (bob_token, _, bob_id) =
+        register_user(&app, "blockedbob", "blockedbob@mailbox.dev", "Pass1234").await;
+    let (carol_token, _, _) = register_user(
+        &app,
+        "strangercarol",
+        "strangercarol@mailbox.dev",
+        "Pass1234",
+    )
+    .await;
+    let alice = Uuid::parse_str(&alice_id).unwrap();
+    let bob = Uuid::parse_str(&bob_id).unwrap();
+    make_mutual_followers(&pool, alice, bob).await;
+    for (sender, recipient) in [(bob, alice), (alice, bob)] {
+        sqlx::query(
+            "INSERT INTO direct_messages (sender_id, recipient_id, client_nonce, body)
+             VALUES ($1, $2, $3, 'evidence')",
+        )
+        .bind(sender)
+        .bind(recipient)
+        .bind(Uuid::new_v4())
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let call = |method: actix_test::TestRequest, token: &str| {
+        method
+            .insert_header(("Authorization", format!("Bearer {token}")))
+            .peer_addr(peer_addr())
+            .to_request()
+    };
+    let handle = format!("~{alice}");
+
+    // Alice blocks Bob and moves to a new name.
+    let resp = actix_test::call_service(
+        &app,
+        call(
+            actix_test::TestRequest::post().uri("/api/users/blockedbob/block"),
+            &alice_token,
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), 201);
+    sqlx::query("UPDATE users SET username = 'hiddenalice' WHERE id = $1")
+        .bind(alice)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // Bob's conversation list keeps the thread under the handle.
+    let resp = actix_test::call_service(
+        &app,
+        call(
+            actix_test::TestRequest::get().uri("/api/messages"),
+            &bob_token,
+        ),
+    )
+    .await;
+    let raw = actix_test::read_body(resp).await;
+    assert!(!String::from_utf8_lossy(&raw).contains("hiddenalice"));
+    let list: Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(list[0]["username"], handle);
+    assert_eq!(list[0]["identity_hidden"], true);
+    assert_eq!(list[0]["avatar_url"], Value::Null);
+
+    // The thread opens by the handle, with its history and without the name —
+    // and the same holds if Bob guesses the new name.
+    for path in [
+        format!("/api/messages/{handle}"),
+        "/api/messages/hiddenalice".to_string(),
+    ] {
+        let resp = actix_test::call_service(
+            &app,
+            call(actix_test::TestRequest::get().uri(&path), &bob_token),
+        )
+        .await;
+        assert_eq!(resp.status(), 200, "{path}");
+        let raw = actix_test::read_body(resp).await;
+        assert!(
+            !String::from_utf8_lossy(&raw).contains("hiddenalice"),
+            "{path}"
+        );
+        let thread: Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(thread["user"]["username"], handle);
+        assert_eq!(thread["user"]["identity_hidden"], true);
+        assert_eq!(thread["can_message"], false);
+        assert_eq!(thread["messages"].as_array().unwrap().len(), 2);
+    }
+    let through_id = sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM direct_messages WHERE sender_id = $1 AND recipient_id = $2",
+    )
+    .bind(alice)
+    .bind(bob)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let resp = actix_test::call_service(
+        &app,
+        call(
+            actix_test::TestRequest::post()
+                .uri(&format!("/api/messages/{handle}/read"))
+                .set_json(json!({ "through_id": through_id })),
+            &bob_token,
+        ),
+    )
+    .await;
+    assert!(
+        resp.status().is_success(),
+        "marking the thread read by handle: {}",
+        resp.status()
+    );
+
+    // Alice, who blocked, still sees whom she blocked.
+    let resp = actix_test::call_service(
+        &app,
+        call(
+            actix_test::TestRequest::get().uri("/api/messages"),
+            &alice_token,
+        ),
+    )
+    .await;
+    let list: Value = actix_test::read_body_json(resp).await;
+    assert_eq!(list[0]["username"], "blockedbob");
+    assert_eq!(list[0]["identity_hidden"], false);
+
+    // Blocking back is not a way round it: Bob's block list and export name
+    // her by the handle too.
+    let resp = actix_test::call_service(
+        &app,
+        call(
+            actix_test::TestRequest::post().uri(&format!("/api/users/{handle}/block")),
+            &bob_token,
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), 201);
+    let resp = actix_test::call_service(
+        &app,
+        call(
+            actix_test::TestRequest::get().uri("/api/users/me/blocks"),
+            &bob_token,
+        ),
+    )
+    .await;
+    let raw = actix_test::read_body(resp).await;
+    assert!(!String::from_utf8_lossy(&raw).contains("hiddenalice"));
+    let blocks: Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(blocks[0]["username"], handle);
+    assert_eq!(blocks[0]["identity_hidden"], true);
+
+    let resp = actix_test::call_service(
+        &app,
+        actix_test::TestRequest::post()
+            .uri("/api/users/me/export")
+            .insert_header(("Authorization", format!("Bearer {bob_token}")))
+            .set_json(json!({ "password": "Pass1234" }))
+            .peer_addr(peer_addr())
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), 200);
+    let raw = actix_test::read_body(resp).await;
+    assert!(
+        !String::from_utf8_lossy(&raw).contains("hiddenalice"),
+        "the export must not name an account that blocked the exporter"
+    );
+    let export: Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(export["direct_messages"].as_array().unwrap().len(), 2);
+
+    let resp = actix_test::call_service(
+        &app,
+        call(
+            actix_test::TestRequest::delete().uri(&format!("/api/users/{handle}/block")),
+            &bob_token,
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), 200, "unblocking by handle");
+
+    // The handle is no lookup by id for anybody Alice has not blocked: every
+    // route answers "not found", whatever it would have refused for.
+    let carol_requests = || {
+        [
+            actix_test::TestRequest::get().uri(&format!("/api/messages/{handle}")),
+            actix_test::TestRequest::post()
+                .uri(&format!("/api/messages/{handle}"))
+                .set_json(json!({ "body": "hello", "client_nonce": Uuid::new_v4() })),
+            actix_test::TestRequest::post()
+                .uri(&format!("/api/messages/{handle}/read"))
+                .set_json(json!({ "through_id": through_id })),
+            actix_test::TestRequest::post().uri(&format!("/api/users/{handle}/block")),
+            actix_test::TestRequest::delete().uri(&format!("/api/users/{handle}/block")),
+        ]
+    };
+    for request in carol_requests() {
+        let resp = actix_test::call_service(&app, call(request, &carol_token)).await;
+        assert_eq!(resp.status(), 404);
+    }
+
+    // Once Alice lifts the block, Bob sees her as she is.
+    let resp = actix_test::call_service(
+        &app,
+        call(
+            actix_test::TestRequest::delete().uri("/api/users/blockedbob/block"),
+            &alice_token,
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), 200);
+    let resp = actix_test::call_service(
+        &app,
+        call(
+            actix_test::TestRequest::get().uri("/api/messages"),
+            &bob_token,
+        ),
+    )
+    .await;
+    let list: Value = actix_test::read_body_json(resp).await;
+    assert_eq!(list[0]["username"], "hiddenalice");
+    assert_eq!(list[0]["identity_hidden"], false);
+
+    // And the handle goes with the block.
+    let resp = actix_test::call_service(
+        &app,
+        call(
+            actix_test::TestRequest::get().uri(&format!("/api/messages/{handle}")),
+            &bob_token,
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), 404);
+}

@@ -145,6 +145,7 @@ export const en = {
   },
   common: {
     copy: 'Copy',
+    unavailableAccount: 'Unavailable account',
     copied: 'Copied',
     previous: 'Previous',
     next: 'Next',

@@ -41,6 +41,7 @@ import {
   type MessageContent,
   type ThreadParties,
 } from '@/lib/crypto/messages';
+import { displayName, isHiddenIdentity } from '@/lib/hiddenIdentity';
 import { useEncryptionStore } from '@/store/encryption';
 import { useAuthStore } from '@/store/auth';
 import { useLocaleStore } from '@/store/locale';
@@ -135,23 +136,21 @@ function ConversationRow({
   const text = previewText(content, t);
   const preview =
     conversation.last_message_sender_id === currentUserId ? `${t('messages.you')}: ${text}` : text;
+  const name = displayName(conversation, t);
 
   return (
     <Link
       to={`/messages/${encodeURIComponent(conversation.username)}`}
-      aria-label={t('messages.openConversation', { username: conversation.username })}
+      aria-label={t('messages.openConversation', { username: name })}
       aria-current={selected ? 'page' : undefined}
       className={`flex min-w-0 gap-3 border-b border-[hsl(var(--border))] px-4 py-3 transition-colors last:border-b-0 hover:bg-[hsl(var(--accent))] ${
         selected ? 'bg-[hsl(var(--accent))]' : ''
       }`}
     >
-      <ConversationAvatar
-        username={conversation.username}
-        avatarUrl={conversation.avatar_url}
-      />
+      <ConversationAvatar username={name} avatarUrl={conversation.avatar_url} />
       <span className="min-w-0 flex-1">
         <span className="flex items-start justify-between gap-2">
-          <strong className="truncate text-sm">{conversation.username}</strong>
+          <strong className="truncate text-sm">{name}</strong>
           <time
             dateTime={conversation.last_message_at}
             className="shrink-0 text-[11px] text-[hsl(var(--muted-foreground))]"
@@ -287,7 +286,15 @@ function MessagesContent({ username }: { username: string }) {
     .reverse()
     .find((message) => message.recipient_id === currentUser?.id && message.read_at === null);
 
-  usePageTitle(username ? `@${currentThread?.user.username ?? username}` : t('messages.title'));
+  const peerName = currentThread ? displayName(currentThread.user, t) : null;
+  const peerHidden = currentThread ? isHiddenIdentity(currentThread.user) : false;
+  usePageTitle(
+    !username
+      ? t('messages.title')
+      : peerHidden && peerName
+        ? peerName
+        : `@${currentThread?.user.username ?? username}`,
+  );
 
   useEffect(() => {
     if (!newestUnreadIncoming || isMarkingRead) return;
@@ -523,15 +530,22 @@ function MessagesContent({ username }: { username: string }) {
                 <ArrowLeft className="h-5 w-5" aria-hidden="true" />
               </Link>
               <ConversationAvatar
-                username={currentThread.user.username}
+                username={peerName ?? currentThread.user.username}
                 avatarUrl={currentThread.user.avatar_url}
               />
-              <Link
-                to={`/profile/${encodeURIComponent(currentThread.user.username)}`}
-                className="min-w-0 truncate font-semibold hover:text-[hsl(var(--primary))] hover:underline"
-              >
-                {currentThread.user.username}
-              </Link>
+              {peerHidden ? (
+                // No profile to open: the account has blocked this one.
+                <span className="min-w-0 truncate font-semibold text-[hsl(var(--muted-foreground))]">
+                  {peerName}
+                </span>
+              ) : (
+                <Link
+                  to={`/profile/${encodeURIComponent(currentThread.user.username)}`}
+                  className="min-w-0 truncate font-semibold hover:text-[hsl(var(--primary))] hover:underline"
+                >
+                  {currentThread.user.username}
+                </Link>
+              )}
               {safetyNumberValue ? (
                 <button
                   type="button"
@@ -734,7 +748,7 @@ function MessagesContent({ username }: { username: string }) {
         <ReportDialog
           targetType="message"
           targetId={reporting.id}
-          targetLabel={t('messages.reportTarget', { username: currentThread.user.username })}
+          targetLabel={t('messages.reportTarget', { username: peerName ?? currentThread.user.username })}
           evidence={reportEvidence(reporting)}
           onClose={() => setReporting(null)}
         />

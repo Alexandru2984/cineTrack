@@ -100,8 +100,13 @@ pub struct ReportResponse {
 #[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct BlockedUserResponse {
     pub id: Uuid,
+    /// The username, or a `~`-prefixed handle when this account has blocked
+    /// the viewer back (`community_safety::hidden_handle`).
     pub username: String,
     pub avatar_url: Option<String>,
+    /// True when `username` is the handle rather than the account's name.
+    #[sqlx(default)]
+    pub identity_hidden: bool,
     pub blocked_at: chrono::DateTime<chrono::Utc>,
 }
 

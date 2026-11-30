@@ -6,9 +6,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fingerprint, generateIdentity, toHex } from '@/lib/crypto/core';
 import MessagesPage from '@/pages/Messages';
 
+const ALICE = { id: 'alice-id', username: 'alice', avatar_url: null };
+
 const mocks = vi.hoisted(() => ({
   markRead: vi.fn(),
   send: vi.fn(),
+  // The thread's other account; a test swaps it for a hidden one.
+  threadUser: null as null | Record<string, unknown>,
 }));
 
 const unsafeMessage = '<img src=x onerror=alert(1)>';
@@ -26,7 +30,7 @@ vi.mock('@/hooks/useMessages', () => ({
     data: {
       pages: [
         {
-          user: { id: 'alice-id', username: 'alice', avatar_url: null },
+          user: mocks.threadUser ?? ALICE,
           can_message: true,
           messages: [
             {
@@ -128,6 +132,23 @@ describe('Messages page', () => {
     vi.clearAllMocks();
     peerKeysData = null;
     ownFingerprint = null;
+    mocks.threadUser = null;
+  });
+
+  it('keeps the history with an account that blocked this one, but not its name', () => {
+    mocks.threadUser = {
+      id: 'alice-id',
+      username: '~00000000-0000-4000-8000-000000000001',
+      identity_hidden: true,
+      avatar_url: null,
+    };
+    renderMessages();
+
+    expect(screen.getAllByText('Unavailable account').length).toBeGreaterThan(0);
+    expect(screen.getByText(unsafeMessage)).toBeVisible();
+    expect(screen.queryByText(/^~/)).toBeNull();
+    // No profile to open: the account has blocked this one.
+    expect(document.querySelector('a[href^="/profile/"]')).toBeNull();
   });
 
   /** The safety number the page actually renders, read out of the panel.

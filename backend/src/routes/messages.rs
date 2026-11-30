@@ -36,38 +36,64 @@ fn describe_validation(error: &validator::ValidationError) -> String {
         .map_or_else(|| error.code.to_string(), std::string::ToString::to_string)
 }
 
-async fn resolve_peer(pool: &PgPool, username: &str) -> Result<MessagePeerResponse, AppError> {
-    let row = sqlx::query_as::<_, (Uuid, String, Option<String>)>(
-        "SELECT id, username, avatar_url FROM users WHERE LOWER(username) = LOWER($1)",
-    )
-    .bind(username)
-    .fetch_optional(pool)
-    .await?
-    .ok_or_else(|| AppError::NotFound("User not found".to_string()))?;
+/// Finds the thread's other account by username, or by the
+/// [`community_safety::hidden_handle`] a viewer is given for an account that
+/// blocked them.
+///
+/// A handle resolves only for an account that has blocked `viewer_id`. That
+/// is the one relationship it stands for. Anything else is "not found", so a
+/// handle never confirms that an id belongs to an account.
+macro_rules! peer_by_key {
+    () => {
+        "SELECT id, username, avatar_url FROM users
+             WHERE ($2::uuid IS NULL AND LOWER(username) = LOWER($1))
+                OR ($2::uuid IS NOT NULL AND id = $2 AND EXISTS(
+                       SELECT 1 FROM user_blocks hidden
+                       WHERE hidden.blocker_id = users.id AND hidden.blocked_id = $3))"
+    };
+}
+const PEER_BY_KEY: &str = peer_by_key!();
+const PEER_BY_KEY_FOR_SHARE: &str = concat!(peer_by_key!(), " FOR SHARE OF users");
+
+async fn resolve_peer(
+    pool: &PgPool,
+    key: &str,
+    viewer_id: Uuid,
+) -> Result<MessagePeerResponse, AppError> {
+    let row = sqlx::query_as::<_, (Uuid, String, Option<String>)>(PEER_BY_KEY)
+        .bind(key)
+        .bind(community_safety::parse_hidden_handle(key))
+        .bind(viewer_id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("User not found".to_string()))?;
 
     Ok(MessagePeerResponse {
         id: row.0,
         username: row.1,
         avatar_url: row.2,
+        identity_hidden: false,
     })
 }
 
 async fn resolve_peer_in_tx(
     tx: &mut Transaction<'_, Postgres>,
-    username: &str,
+    key: &str,
+    viewer_id: Uuid,
 ) -> Result<MessagePeerResponse, AppError> {
-    let row = sqlx::query_as::<_, (Uuid, String, Option<String>)>(
-        "SELECT id, username, avatar_url FROM users WHERE LOWER(username) = LOWER($1) FOR SHARE",
-    )
-    .bind(username)
-    .fetch_optional(&mut **tx)
-    .await?
-    .ok_or_else(|| AppError::NotFound("User not found".to_string()))?;
+    let row = sqlx::query_as::<_, (Uuid, String, Option<String>)>(PEER_BY_KEY_FOR_SHARE)
+        .bind(key)
+        .bind(community_safety::parse_hidden_handle(key))
+        .bind(viewer_id)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound("User not found".to_string()))?;
 
     Ok(MessagePeerResponse {
         id: row.0,
         username: row.1,
         avatar_url: row.2,
+        identity_hidden: false,
     })
 }
 
@@ -174,7 +200,11 @@ async fn list_conversations(
         )
         SELECT
             peer.id AS user_id,
-            peer.username,
+            -- An account that blocked the viewer keeps its place in their list,
+            -- history and all, but not its name: see `hidden_handle`.
+            CASE WHEN peer_blocked.hides_peer THEN '~' || peer.id::text
+                 ELSE peer.username END AS username,
+            peer_blocked.hides_peer AS identity_hidden,
             -- The profile's rule, not a looser one: a history of messages is not
             -- a follow, and a private account's picture is for its followers.
             CASE
@@ -225,12 +255,17 @@ async fn list_conversations(
         JOIN users peer ON peer.id = latest.peer_id
         LEFT JOIN user_identity_keys peer_keys ON peer_keys.user_id = peer.id
         CROSS JOIN LATERAL (
-            SELECT EXISTS(
-                SELECT 1 FROM user_blocks block
-                WHERE
-                    (block.blocker_id = $1 AND block.blocked_id = peer.id)
-                    OR (block.blocker_id = peer.id AND block.blocked_id = $1)
-            ) AS is_blocked
+            SELECT
+                EXISTS(
+                    SELECT 1 FROM user_blocks block
+                    WHERE
+                        (block.blocker_id = $1 AND block.blocked_id = peer.id)
+                        OR (block.blocker_id = peer.id AND block.blocked_id = $1)
+                ) AS is_blocked,
+                EXISTS(
+                    SELECT 1 FROM user_blocks block
+                    WHERE block.blocker_id = peer.id AND block.blocked_id = $1
+                ) AS hides_peer
         ) peer_blocked
         WHERE latest.row_number = 1
         ORDER BY latest.created_at DESC, latest.id DESC
@@ -273,7 +308,9 @@ async fn get_thread(
     params: web::Query<MessageHistoryParams>,
 ) -> Result<HttpResponse, AppError> {
     let user_id = require_auth(&req).await?;
-    let mut peer = resolve_peer(pool.get_ref(), &path.into_inner()).await?;
+    let key = path.into_inner();
+    let by_handle = community_safety::parse_hidden_handle(&key).is_some();
+    let mut peer = resolve_peer(pool.get_ref(), &key, user_id).await?;
     if peer.id == user_id {
         return Err(AppError::BadRequest(
             "Cannot open a conversation with yourself".to_string(),
@@ -281,6 +318,11 @@ async fn get_thread(
     }
 
     let has_history = conversation_exists(pool.get_ref(), user_id, peer.id).await?;
+    // The handle only stands in for a name in a conversation that exists. It
+    // is not a way to look up an account by id.
+    if by_handle && !has_history {
+        return Err(AppError::NotFound("User not found".to_string()));
+    }
     let can_message = mutual_follow_exists(pool.get_ref(), user_id, peer.id).await?;
     let is_blocked =
         community_safety::interaction_is_blocked(pool.get_ref(), user_id, peer.id).await?;
@@ -294,6 +336,10 @@ async fn get_thread(
     }
     if is_blocked {
         peer.avatar_url = None;
+        if community_safety::has_blocked(pool.get_ref(), peer.id, user_id).await? {
+            peer.username = community_safety::hidden_handle(peer.id);
+            peer.identity_hidden = true;
+        }
     } else if peer.avatar_url.is_some() {
         // A private account's picture is for its followers, here as on its
         // profile. Having written to each other once is not a follow: an account
@@ -422,7 +468,7 @@ async fn send_message(
         .map_err(|error| AppError::BadRequest(describe_validation(&error)))?;
 
     let mut tx = pool.begin().await?;
-    let peer = resolve_peer_in_tx(&mut tx, &path.into_inner()).await?;
+    let peer = resolve_peer_in_tx(&mut tx, &path.into_inner(), sender_id).await?;
     if peer.id == sender_id {
         return Err(AppError::BadRequest(
             "Cannot send a message to yourself".to_string(),
@@ -626,7 +672,7 @@ async fn mark_thread_read(
     body: web::Json<MarkThreadReadRequest>,
 ) -> Result<HttpResponse, AppError> {
     let user_id = require_auth(&req).await?;
-    let peer = resolve_peer(pool.get_ref(), &path.into_inner()).await?;
+    let peer = resolve_peer(pool.get_ref(), &path.into_inner(), user_id).await?;
     if peer.id == user_id {
         return Err(AppError::BadRequest(
             "Cannot open a conversation with yourself".to_string(),

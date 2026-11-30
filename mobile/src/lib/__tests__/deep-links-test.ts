@@ -31,6 +31,8 @@ describe('mobile deep links', () => {
     `/episodes/${episodeId}`,
     '/profile/alex_984',
     '/messages/alex_984',
+    // The thread with an account that blocked the viewer, opened by its handle.
+    '/messages/~00000000-0000-4000-8000-000000000001',
   ])('accepts the canonical protected destination %s', (value) => {
     expect(safePostAuthRedirect(value)).toBe(value);
   });
@@ -46,6 +48,9 @@ describe('mobile deep links', () => {
     '/profile/alex%2Fsettings',
     '/messages/a',
     '/messages/alex%2Fsettings',
+    '/messages/~alice',
+    '/messages/~00000000-0000-4000-8000-000000000001/read',
+    '/profile/~00000000-0000-4000-8000-000000000001',
     '/settings',
     '/media\\1?type=tv',
     '/media/1?type=tv\n/evil',

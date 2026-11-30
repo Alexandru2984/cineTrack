@@ -313,6 +313,7 @@ export const en = {
   },
   common: {
     cancel: 'Cancel',
+    unavailableAccount: 'Unavailable account',
     remove: 'Remove',
     save: 'Save',
     retry: 'Retry',

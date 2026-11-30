@@ -17,8 +17,8 @@ import { AppButton } from '@/components/app-button';
 import { EncryptionGate } from '@/components/encryption-gate';
 import { AppText } from '@/components/app-text';
 import { ReportSheet } from '@/components/report-sheet';
+import { ThreadPeerHeader } from '@/components/thread-peer-header';
 import { EmptyState, ErrorState, LoadingState } from '@/components/screen-state';
-import { UserAvatar } from '@/components/user-avatar';
 import { radius, spacing } from '@/constants/theme';
 import {
   EncryptionDowngradeError,
@@ -52,6 +52,7 @@ import {
   uniqueThreadMessages,
   type MessageRetry,
 } from '@/lib/messages';
+import { displayName } from '@/lib/hidden-identity';
 import { hydrateSession } from '@/lib/session';
 import { hasLocalSession, useAuthStore } from '@/store/auth';
 import type { DirectMessage } from '@/types';
@@ -283,27 +284,7 @@ export default function MessageThreadScreen() {
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         keyboardVerticalOffset={Platform.OS === 'ios' ? 88 : 0}
       >
-        <Pressable
-          accessibilityRole="link"
-          accessibilityLabel={t('social.openProfileAria', {
-            username: currentThread.user.username,
-          })}
-          onPress={() =>
-            router.push({
-              pathname: '/profile/[username]',
-              params: { username: currentThread.user.username },
-            })
-          }
-          style={({ pressed }) => [
-            styles.peerHeader,
-            { borderBottomColor: theme.border, opacity: pressed ? 0.72 : 1 },
-          ]}
-        >
-          <UserAvatar uri={currentThread.user.avatar_url} size={42} />
-          <AppText variant="section" numberOfLines={1} style={styles.peerName}>
-            {currentThread.user.username}
-          </AppText>
-        </Pressable>
+        <ThreadPeerHeader peer={currentThread.user} />
 
         <View style={[styles.notice, { backgroundColor: theme.infoSoft }]}>
           <AppText variant="caption">
@@ -479,7 +460,7 @@ export default function MessageThreadScreen() {
           targetId={reporting.id}
           evidence={reportEvidence(reporting)}
           targetLabel={t('messages.reportTarget', {
-            username: currentThread.user.username,
+            username: displayName(currentThread.user, t),
           })}
           onClose={() => setReporting(null)}
         />
@@ -574,15 +555,6 @@ const styles = StyleSheet.create({
   gate: { paddingHorizontal: spacing.md, paddingBottom: spacing.sm },
   safetyNumber: { fontFamily: 'monospace' },
   safeArea: { flex: 1 },
-  peerHeader: {
-    minHeight: 62,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: spacing.lg,
-  },
-  peerName: { flex: 1 },
   notice: { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm },
   unavailable: { gap: spacing.xs, paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
   keyChanged: { gap: spacing.xs, paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
