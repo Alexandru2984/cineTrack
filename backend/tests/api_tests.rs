@@ -19669,3 +19669,89 @@ async fn an_unconfirmed_account_cannot_file_reports() {
         .unwrap();
     assert_eq!(filed, 0);
 }
+
+/// A report keeps what the reporter could see of a private account, not more.
+///
+/// The snapshot outlives the account by two years. Copying a private bio and
+/// picture into it for anyone who knew the account's id handed moderation
+/// evidence a view the reporter never had.
+#[actix_web::test]
+#[ignore = "requires test DB"]
+async fn a_report_on_a_private_account_keeps_only_what_the_reporter_could_see() {
+    let pool = setup_pool().await;
+    clean_db(&pool).await;
+    let app = actix_test::init_service(create_app(pool.clone())).await;
+
+    let (_, _, private_id) = register_user(
+        &app,
+        "privatesubject",
+        "privatesubject@mailbox.dev",
+        "Pass1234",
+    )
+    .await;
+    let (stranger_token, _, _) = register_user(
+        &app,
+        "strangerreporter",
+        "strangerreporter@mailbox.dev",
+        "Pass1234",
+    )
+    .await;
+    let (follower_token, _, follower_id) = register_user(
+        &app,
+        "followerreporter",
+        "followerreporter@mailbox.dev",
+        "Pass1234",
+    )
+    .await;
+    let private_uuid = Uuid::parse_str(&private_id).unwrap();
+    sqlx::query(
+        "UPDATE users SET is_public = FALSE, bio = 'only for followers',
+             avatar_url = 'https://vazute.com/api/assets/avatars/private/0123456789abcdef.jpg'
+         WHERE id = $1",
+    )
+    .bind(private_uuid)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO follows (follower_id, following_id, status) VALUES ($1, $2, 'accepted')",
+    )
+    .bind(Uuid::parse_str(&follower_id).unwrap())
+    .bind(private_uuid)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    for token in [&stranger_token, &follower_token] {
+        let req = actix_test::TestRequest::post()
+            .uri("/api/reports")
+            .insert_header(("Authorization", format!("Bearer {token}")))
+            .set_json(json!({ "target_type": "user", "target_id": private_id, "reason": "spam" }))
+            .peer_addr(peer_addr())
+            .to_request();
+        assert_eq!(actix_test::call_service(&app, req).await.status(), 201);
+    }
+
+    let snapshot_from = |username: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, Value>(
+                "SELECT r.content_snapshot FROM user_reports r
+                 JOIN users u ON u.id = r.reporter_id WHERE u.username = $1",
+            )
+            .bind(username)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+
+    let stranger = snapshot_from("strangerreporter").await;
+    assert_eq!(stranger["username"], "privatesubject");
+    assert_eq!(stranger["bio"], Value::Null, "a stranger never saw the bio");
+    assert_eq!(stranger["avatar_url"], Value::Null, "nor the picture");
+
+    let follower = snapshot_from("followerreporter").await;
+    assert_eq!(follower["bio"], "only for followers");
+    assert!(follower["avatar_url"].as_str().is_some());
+}

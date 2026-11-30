@@ -68,6 +68,10 @@ What closed it:
    signed with it is now refused; avatar uploads and poster fetches with the
    runtime key were re-verified afterwards.
 2. `r2_api_key.txt` was deleted.
+3. The token `.env.prod` used before 2026-08-31 (`Vazute R2`) turned out to be
+   an account-wide R2 token with write access to every bucket, and it was
+   also still active. It was disabled on 2026-11-30, and a request with it is
+   now refused on both Văzute buckets.
 
 The lesson is the one in the procedure's order: a new key in `.env.prod` is not
 a rotation until the old one is revoked **and a request with it is seen to

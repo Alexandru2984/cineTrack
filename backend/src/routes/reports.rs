@@ -254,18 +254,34 @@ async fn create_report(
         Option<Vec<u8>>,
         Option<bool>,
     ) = match data.target_type.as_str() {
+        // The snapshot keeps what the reporter could see, and no more. A
+        // private account's picture and bio are for its followers; anyone who
+        // knew its id could otherwise copy them into moderation evidence that
+        // outlives the account by two years. The username stays, because a
+        // username is visible to everyone and is often what is being reported.
         "user" => sqlx::query_as(
-            r#"SELECT id, jsonb_build_object(
-                    'id', id,
-                    'username', username,
-                    'avatar_url', avatar_url,
-                    'bio', bio,
-                    'is_public', is_public
+            r#"SELECT users.id, jsonb_build_object(
+                    'id', users.id,
+                    'username', users.username,
+                    'avatar_url', CASE WHEN seen.visible THEN users.avatar_url END,
+                    'bio', CASE WHEN seen.visible THEN users.bio END,
+                    'is_public', users.is_public
                 )
                 FROM users
-                WHERE id = $1"#,
+                CROSS JOIN LATERAL (
+                    SELECT users.is_public
+                        OR users.id = $2
+                        OR EXISTS(
+                            SELECT 1 FROM follows
+                            WHERE follower_id = $2
+                              AND following_id = users.id
+                              AND status = 'accepted'
+                        ) AS visible
+                ) seen
+                WHERE users.id = $1"#,
         )
         .bind(data.target_id)
+        .bind(reporter_id)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| AppError::NotFound("Report target not found".to_string()))
