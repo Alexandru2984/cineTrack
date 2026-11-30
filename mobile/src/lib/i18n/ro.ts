@@ -315,6 +315,7 @@ export const ro: Dictionary = {
   },
   common: {
     cancel: 'Anulează',
+    unavailableAccount: 'Cont indisponibil',
     remove: 'Elimină',
     save: 'Salvează',
     retry: 'Reîncearcă',

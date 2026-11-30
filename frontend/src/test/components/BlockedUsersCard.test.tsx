@@ -20,6 +20,14 @@ vi.mock('@/hooks/useSocial', () => ({
             avatar_url: null,
             blocked_at: '2026-07-30T00:00:00Z',
           },
+          {
+            // Blocked back by this account: named by its handle, not its name.
+            id: '00000000-0000-0000-0000-000000000003',
+            username: '~00000000-0000-0000-0000-000000000003',
+            identity_hidden: true,
+            avatar_url: null,
+            blocked_at: '2026-07-31T00:00:00Z',
+          },
         ],
       ],
     },
@@ -46,7 +54,17 @@ describe('BlockedUsersCard', () => {
     render(<BlockedUsersCard />);
 
     expect(screen.getByText('blocked_member')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Unblock' }));
+    await user.click(screen.getAllByRole('button', { name: 'Unblock' })[0]);
     expect(mocks.unblock).toHaveBeenCalledWith('blocked_member');
+  });
+
+  it('shows an account that blocked back as unavailable, and still unblocks it', async () => {
+    const user = userEvent.setup();
+    render(<BlockedUsersCard />);
+
+    expect(screen.getByText('Unavailable account')).toBeVisible();
+    expect(screen.queryByText(/^~/)).toBeNull();
+    await user.click(screen.getAllByRole('button', { name: 'Unblock' })[1]);
+    expect(mocks.unblock).toHaveBeenCalledWith('~00000000-0000-0000-0000-000000000003');
   });
 });

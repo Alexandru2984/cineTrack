@@ -3,6 +3,7 @@ import { Loader2, ShieldOff, UserRoundX } from 'lucide-react';
 import { useBlockedUsers, useUnblockUser } from '@/hooks/useSocial';
 import { useT } from '@/hooks/useT';
 import { getApiErrorMessage } from '@/lib/api';
+import { displayName } from '@/lib/hiddenIdentity';
 
 export function BlockedUsersCard() {
   const t = useT();
@@ -66,7 +67,7 @@ export function BlockedUsersCard() {
                 )}
               </span>
               <span className="min-w-0 flex-1 break-all text-sm font-medium">
-                {user.username}
+                {displayName(user, t)}
               </span>
               <button
                 type="button"

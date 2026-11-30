@@ -11,6 +11,7 @@ import {
 } from '@/hooks/use-community-safety';
 import { useT } from '@/hooks/use-t';
 import { useTheme } from '@/hooks/use-theme';
+import { displayName } from '@/lib/hidden-identity';
 import { getErrorMessage } from '@/lib/http';
 
 export function BlockedUsersCard() {
@@ -70,7 +71,7 @@ export function BlockedUsersCard() {
             >
               <UserAvatar uri={user.avatar_url} size={40} />
               <AppText variant="label" numberOfLines={2} style={styles.username}>
-                {user.username}
+                {displayName(user, t)}
               </AppText>
               <AppButton
                 label={t('safety.unblock')}

@@ -147,6 +147,7 @@ export const ro: Dictionary = {
   },
   common: {
     copy: 'Copiază',
+    unavailableAccount: 'Cont indisponibil',
     copied: 'Copiat',
     previous: 'Anterior',
     next: 'Următor',

@@ -56,6 +56,8 @@ export interface UserSummary {
 export interface BlockedUser {
   id: string;
   username: string;
+  /** True when `username` is a `~` handle for an account that blocked the viewer. */
+  identity_hidden?: boolean;
   avatar_url: string | null;
   blocked_at: string;
 }
@@ -474,6 +476,8 @@ export interface DirectMessage {
 export interface MessagePeer {
   id: string;
   username: string;
+  /** True when `username` is a `~` handle for an account that blocked the viewer. */
+  identity_hidden?: boolean;
   avatar_url: string | null;
 }
 
@@ -486,6 +490,8 @@ export interface MessageThread {
 export interface MessageConversation {
   user_id: string;
   username: string;
+  /** True when `username` is a `~` handle for an account that blocked the viewer. */
+  identity_hidden?: boolean;
   avatar_url: string | null;
   last_message_id: string;
   last_message_sender_id: string;

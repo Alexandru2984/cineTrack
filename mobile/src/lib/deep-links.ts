@@ -10,7 +10,11 @@ const MEDIA_PATH = /^\/media\/([1-9]\d{0,9})\?type=(movie|tv)$/;
 const EPISODE_PATH =
   /^\/episodes\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const PROFILE_PATH = /^\/profile\/[A-Za-z0-9](?:[A-Za-z0-9_-]{1,48}[A-Za-z0-9])$/;
-const MESSAGE_PATH = /^\/messages\/[A-Za-z0-9](?:[A-Za-z0-9_-]{1,48}[A-Za-z0-9])$/;
+// A conversation is opened by username, or by the `~<uuid>` handle the server
+// names an account by once it has blocked the viewer. A username cannot hold
+// `~`, so the two never overlap.
+const MESSAGE_PATH =
+  /^\/messages\/(?:[A-Za-z0-9](?:[A-Za-z0-9_-]{1,48}[A-Za-z0-9])|~[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 
 export function mediaPath(tmdbId: number | string, type: MediaType) {
   return `/media/${tmdbId}?type=${type}` as const;

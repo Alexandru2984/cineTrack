@@ -26,6 +26,7 @@ import { useT } from '@/hooks/use-t';
 import { useTheme } from '@/hooks/use-theme';
 import { formatDateTime } from '@/lib/format';
 import { getErrorMessage } from '@/lib/http';
+import { displayName } from '@/lib/hidden-identity';
 import { uniqueConversations } from '@/lib/messages';
 import { hydrateSession } from '@/lib/session';
 import { hasLocalSession, useAuthStore } from '@/store/auth';
@@ -167,13 +168,12 @@ function ConversationRow({
   );
   const preview =
     conversation.last_message_sender_id === currentUserId ? `${t('messages.you')}: ${text}` : text;
+  const name = displayName(conversation, t);
 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={t('messages.openConversation', {
-        username: conversation.username,
-      })}
+      accessibilityLabel={t('messages.openConversation', { username: name })}
       onPress={() =>
         router.push({
           pathname: '/messages/[username]',
@@ -193,7 +193,7 @@ function ConversationRow({
       <View style={styles.rowCopy}>
         <View style={styles.rowHeader}>
           <AppText variant="label" numberOfLines={1} style={styles.username}>
-            {conversation.username}
+            {name}
           </AppText>
           <AppText variant="caption" muted>
             {formatDateTime(conversation.last_message_at)}

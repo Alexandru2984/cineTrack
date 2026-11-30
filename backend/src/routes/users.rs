@@ -574,7 +574,12 @@ async fn export_account_data(
         r#"SELECT jsonb_build_object(
             'id', message.id,
             'direction', CASE WHEN message.sender_id = $1 THEN 'sent' ELSE 'received' END,
-            'peer_username', peer.username,
+            -- Not the name of an account that has blocked this one: an export
+            -- is one more place a renamed account could be found by.
+            'peer_username', CASE WHEN EXISTS(
+                SELECT 1 FROM user_blocks hidden
+                WHERE hidden.blocker_id = peer.id AND hidden.blocked_id = $1
+            ) THEN NULL ELSE peer.username END,
             'body', message.body,
             'encrypted', message.ciphertext IS NOT NULL,
             'envelope', CASE WHEN message.ciphertext IS NULL THEN NULL ELSE jsonb_build_object(
@@ -773,7 +778,10 @@ async fn export_account_data(
     let blocks = sqlx::query_scalar::<_, serde_json::Value>(
         r#"SELECT jsonb_build_object(
             'blocked_user_id', blocked.id,
-            'blocked_username', blocked.username,
+            'blocked_username', CASE WHEN EXISTS(
+                SELECT 1 FROM user_blocks back
+                WHERE back.blocker_id = blocked.id AND back.blocked_id = $1
+            ) THEN NULL ELSE blocked.username END,
             'created_at', block.created_at
         )
         FROM user_blocks block
@@ -1188,11 +1196,24 @@ async fn my_blocks(
     // ends any follow between the two, so the blocker sees it only when the
     // account is public, the same rule the search results apply.
     let blocked = sqlx::query_as::<_, BlockedUserResponse>(
-        r#"SELECT blocked.id, blocked.username,
-            CASE WHEN blocked.is_public THEN blocked.avatar_url END AS avatar_url,
+        // An account that has blocked the viewer back is listed by its handle:
+        // blocking somebody who blocked you must not become a way to follow
+        // their renames (see `community_safety::hidden_handle`).
+        r#"SELECT blocked.id,
+            CASE WHEN blocked_back.hidden THEN '~' || blocked.id::text
+                 ELSE blocked.username END AS username,
+            CASE WHEN blocked.is_public AND NOT blocked_back.hidden
+                 THEN blocked.avatar_url END AS avatar_url,
+            blocked_back.hidden AS identity_hidden,
             block.created_at AS blocked_at
         FROM user_blocks block
         JOIN users blocked ON blocked.id = block.blocked_id
+        CROSS JOIN LATERAL (
+            SELECT EXISTS(
+                SELECT 1 FROM user_blocks back
+                WHERE back.blocker_id = blocked.id AND back.blocked_id = $1
+            ) AS hidden
+        ) blocked_back
         WHERE block.blocker_id = $1
         ORDER BY block.created_at DESC, block.blocked_id
         LIMIT $2 OFFSET $3"#,
@@ -1215,18 +1236,37 @@ async fn block_user(
     path: web::Path<String>,
 ) -> Result<HttpResponse, AppError> {
     let user_id = require_auth(&req).await?;
-    let username = path.into_inner();
+    let key = path.into_inner();
+    let hidden_id = crate::services::community_safety::parse_hidden_handle(&key);
     let mut tx = pool.begin().await?;
     let target = sqlx::query_as::<_, User>(
-        "SELECT * FROM users WHERE LOWER(username) = LOWER($1) FOR SHARE",
+        "SELECT * FROM users
+         WHERE ($2::uuid IS NOT NULL AND id = $2)
+            OR ($2::uuid IS NULL AND LOWER(username) = LOWER($1))
+         FOR SHARE",
     )
-    .bind(&username)
+    .bind(&key)
+    .bind(hidden_id)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound("User not found".to_string()))?;
 
     if target.id == user_id {
         return Err(AppError::BadRequest("Cannot block yourself".to_string()));
+    }
+    // The handle names an account that blocked the viewer, in the one place
+    // they still meet it; it is not a way to act on accounts by id.
+    if hidden_id.is_some() {
+        let blocked_by_target = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM user_blocks WHERE blocker_id = $1 AND blocked_id = $2)",
+        )
+        .bind(target.id)
+        .bind(user_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !blocked_by_target {
+            return Err(AppError::NotFound("User not found".to_string()));
+        }
     }
 
     quota::lock_social_relationship_writes(&mut tx, user_id, target.id).await?;
@@ -1308,12 +1348,23 @@ async fn unblock_user(
     path: web::Path<String>,
 ) -> Result<HttpResponse, AppError> {
     let user_id = require_auth(&req).await?;
-    let username = path.into_inner();
+    let key = path.into_inner();
+    // The block list names an account that blocked the viewer back by its
+    // handle, so unblocking takes the handle too. The handle resolves only for
+    // such an account, and only the viewer's own block row is ever removed.
+    let hidden_id = crate::services::community_safety::parse_hidden_handle(&key);
     let mut tx = pool.begin().await?;
     let target_id = sqlx::query_scalar::<_, Uuid>(
-        "SELECT id FROM users WHERE LOWER(username) = LOWER($1) FOR SHARE",
+        "SELECT id FROM users
+         WHERE ($2::uuid IS NULL AND LOWER(username) = LOWER($1))
+            OR ($2::uuid IS NOT NULL AND id = $2 AND EXISTS(
+                   SELECT 1 FROM user_blocks back
+                   WHERE back.blocker_id = users.id AND back.blocked_id = $3))
+         FOR SHARE OF users",
     )
-    .bind(&username)
+    .bind(&key)
+    .bind(hidden_id)
+    .bind(user_id)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::NotFound("User not found".to_string()))?;
