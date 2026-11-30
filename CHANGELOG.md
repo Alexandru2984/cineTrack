@@ -101,6 +101,9 @@ and release versions follow semantic versioning.
   - A private account's picture is no longer shown in an old conversation to
     someone who no longer follows it.
   - Reports require a verified email address.
+  - A report on a private account keeps only what the reporter could see.
+    Its bio and picture are no longer copied into moderation evidence for
+    someone who is not a follower.
   - Batch modes (migrate, sync, cleanup) open two database connections, not
     the server's twenty. The application role's connection limit is raised to
     30, so a batch run alongside the server cannot exhaust it.
@@ -113,6 +116,10 @@ and release versions follow semantic versioning.
     the cron run's build.
   - The R2 key exposed in `r2_api_key.txt` was still valid three months after
     its replacement. It is now disabled and the file is deleted.
+  - The account-wide R2 token that was the runtime key before 2026-08-31 was
+    also still active, with write access to every bucket. It is now disabled.
+  - The npm dependency policy fails on any package with an install script
+    that is not on a reviewed allowlist.
   - security.txt and SECURITY.md name the project's mailbox.
   - CodeQL now also analyzes the GitHub Actions workflows.
 

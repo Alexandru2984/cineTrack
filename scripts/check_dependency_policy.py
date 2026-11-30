@@ -18,6 +18,14 @@ LICENSE_EXCEPTIONS = {
     ("mobile/package-lock.json", "node_modules/exit", "0.1.2"): "MIT (LICENSE-MIT)",
 }
 
+# Packages allowed to run an npm install script. `npm ci` runs every
+# preinstall/install/postinstall hook in the tree, so a new one is code that
+# executes on CI runners and in the production image build before anything has
+# looked at it. Two are reviewed: fsevents (a macOS-only native watcher, never
+# installed on Linux) and unrs-resolver (a napi binary check). Anything else
+# fails here and has to be added by name, which is the review.
+INSTALL_SCRIPT_ALLOWLIST = {"fsevents", "unrs-resolver"}
+
 # Keep this list exact and deliberately small. A dependency introducing a new
 # license expression must be reviewed and explicitly approved. The one dual
 # BSD/GPL package is accepted because consumers may choose its BSD terms; GPL
@@ -103,6 +111,12 @@ def validate_lockfile(path: Path) -> list[str]:
             continue
 
         version = str(package.get("version", ""))
+        name = package_path.rsplit("node_modules/", 1)[-1]
+        if package.get("hasInstallScript") and name not in INSTALL_SCRIPT_ALLOWLIST:
+            errors.append(
+                f"{relative}:{package_path}@{version}: unreviewed install script"
+            )
+
         license_expression = package.get("license")
         exception = LICENSE_EXCEPTIONS.get((relative, package_path, version))
         if not isinstance(license_expression, str) or not license_expression.strip():

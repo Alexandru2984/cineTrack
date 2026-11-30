@@ -60,6 +60,50 @@ class DependencyPolicyTests(unittest.TestCase):
         self.assertTrue(any("unapproved package source" in error for error in errors))
         self.assertTrue(any("missing SHA-512 integrity" in error for error in errors))
 
+    def test_only_reviewed_packages_may_run_install_scripts(self) -> None:
+        original_root = policy.ROOT
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                lock = root / "package-lock.json"
+                record = {
+                    "version": "1.0.0",
+                    "license": "MIT",
+                    "integrity": "sha512-example",
+                    "hasInstallScript": True,
+                }
+                lock.write_text(
+                    json.dumps(
+                        {
+                            "lockfileVersion": 3,
+                            "packages": {
+                                "": {"name": "private-app"},
+                                "node_modules/fsevents": {
+                                    **record,
+                                    "resolved": "https://registry.npmjs.org/fsevents/-/fsevents-1.0.0.tgz",
+                                },
+                                "node_modules/vite/node_modules/fsevents": {
+                                    **record,
+                                    "resolved": "https://registry.npmjs.org/fsevents/-/fsevents-1.0.0.tgz",
+                                },
+                                "node_modules/@evil/postinstall": {
+                                    **record,
+                                    "resolved": "https://registry.npmjs.org/@evil/postinstall/-/postinstall-1.0.0.tgz",
+                                },
+                            },
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                policy.ROOT = root
+                errors = policy.validate_lockfile(lock)
+        finally:
+            policy.ROOT = original_root
+
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("@evil/postinstall", errors[0])
+        self.assertIn("unreviewed install script", errors[0])
+
     def test_links_into_the_repository_are_allowed_but_links_out_are_not(self) -> None:
         """Vendored code is reviewable in a diff; a link out of the tree is not.
 
