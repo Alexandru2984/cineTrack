@@ -128,6 +128,13 @@ and release versions follow semantic versioning.
   - security.txt and SECURITY.md name the project's mailbox.
   - CodeQL now also analyzes the GitHub Actions workflows.
 
+- cross-spawn GHSA-ghv9-86vm-4v8m (critical, Windows batch-file command
+  injection) and glob GHSA-qxr8-q827-836c (unbounded brace expansion in
+  `ignore` patterns), both published 2026-12-01, are resolved by moving to
+  cross-spawn 7.1.2 and glob 14.0.7 on web and mobile. Both releases were
+  diffed against the previous ones before the upgrade. cross-spawn changes
+  only its Windows escaping, and glob 14.0.7 carries SLSA provenance.
+
 - cookie RUSTSEC-2026-0594 (2026-11-23) is accepted after review: the nonce
   reuse is in private, encrypted cookies, which this build does not compile,
   and it needs a server that forks, which this one does not. actix-web 4.20,
