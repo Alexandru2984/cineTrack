@@ -143,6 +143,11 @@ and release versions follow semantic versioning.
   (GHSA-6jpm-p5cq-9q44) and node-forge (GHSA-w73w-hhm4-q25p) lockfile fixes
   ship with it.
 
+- The frontend image takes BusyBox 1.37.0-r32 for CVE-2026-140044 (HIGH,
+  BusyBox httpd). The image's BusyBox does not build httpd and nginx serves
+  the site, so it was unreachable. It is fixed in Alpine main and taken like
+  the other base-image fixes.
+
 - cookie RUSTSEC-2026-0594 (2026-11-23) is accepted after review: the nonce
   reuse is in private, encrypted cookies, which this build does not compile,
   and it needs a server that forks, which this one does not. actix-web 4.20,
