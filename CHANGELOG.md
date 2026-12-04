@@ -135,6 +135,14 @@ and release versions follow semantic versioning.
   diffed against the previous ones before the upgrade. cross-spawn changes
   only its Windows escaping, and glob 14.0.7 carries SLSA provenance.
 
+- minimatch GHSA-cf2h-pxjq-68xw (quadratic compile time for long wildcard
+  patterns) and GHSA-hqmv-qgp3-jx75 (the global pattern cache retains large
+  expansions), both published 2026-12-01, are resolved by minimatch 11.0.10 on
+  web and mobile. It is published from the minimatch repository with SLSA
+  provenance. The daily advisory sweep's ws (GHSA-37g9-w4hg-h9qr), terser
+  (GHSA-6jpm-p5cq-9q44) and node-forge (GHSA-w73w-hhm4-q25p) lockfile fixes
+  ship with it.
+
 - cookie RUSTSEC-2026-0594 (2026-11-23) is accepted after review: the nonce
   reuse is in private, encrypted cookies, which this build does not compile,
   and it needs a server that forks, which this one does not. actix-web 4.20,

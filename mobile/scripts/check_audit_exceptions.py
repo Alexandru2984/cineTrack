@@ -51,7 +51,9 @@ AuditUnavailable = npm_audit.AuditUnavailable
 # copies under @expo/fingerprint and @typescript-eslint/typescript-estree, and
 # left on 2026-11-18 when package.json overrode both to 11.0.5: they call only
 # minimatch(), new Minimatch(), match, negate and pattern, which 11 keeps, and
-# the Expo fingerprint hashes came out identical. picomatch's
+# the Expo fingerprint hashes came out identical. Both overrides, and the copy
+# glob brings, moved to 11.0.10 on 2026-12-04 for GHSA-cf2h-pxjq-68xw and
+# GHSA-hqmv-qgp3-jx75. picomatch's
 # GHSA-fc5q-39xc-vjpf was accepted on 2026-11-18 because no release fixed it,
 # and removed on 2026-11-22 because GitHub had withdrawn the advisory itself.
 ACCEPTED: dict[tuple[str, str], tuple[str, str]] = {}
