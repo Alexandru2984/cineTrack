@@ -40,9 +40,13 @@ ignore = [
     # process that calls fork() and then adds private cookies in more than one
     # child, and the server never forks.
     #
-    # Cannot be lifted by upgrading: the fix is cookie 0.18.3, and actix-web
-    # 4.20.0, the latest, still requires cookie ^0.16. Remove this once
-    # actix-web moves to a fixed cookie.
+    # Not lifted by a plain upgrade. The fix is cookie 0.18.3. actix-web 4.21.0
+    # (2026-12-04) added an opt-in `cookies-0_18` feature with `*_0_18` cookie
+    # methods, but its default `cookies` feature still pulls cookie ^0.16.
+    # Lifting this means swapping the feature and moving the refresh-token
+    # cookie code in routes/auth.rs and routes/users.rs to those methods. That
+    # waits until 4.21 has been out for a while. GitHub's copy of this advisory
+    # is GHSA-8wcq-xq25-7fhm (Dependabot alert #46).
     #
     # Invalidated by: enabling actix-web's `secure-cookies`, anything that
     # turns on cookie's `private` (or `secure`) feature, or the backend forking.
