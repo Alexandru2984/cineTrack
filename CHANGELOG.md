@@ -143,6 +143,13 @@ and release versions follow semantic versioning.
   (GHSA-6jpm-p5cq-9q44) and node-forge (GHSA-w73w-hhm4-q25p) lockfile fixes
   ship with it.
 
+- glob GHSA-c6wh-w8c3-cv3g (2026-12-04) is accepted after review for the
+  glob 7.2.3 copies Jest 29 brings to the mobile test tooling. The flaw is in
+  the TypeScript rewrite's `src/ignore.ts`, which pastes the root path into an
+  ignore pattern. glob 7 compiles ignore patterns as given and has no such
+  step. There is no patched 7.x. The exception is pinned to every glob version
+  in the lockfile, so any change re-opens it.
+
 - The frontend image takes BusyBox 1.37.0-r32 for CVE-2026-140044 (HIGH,
   BusyBox httpd). The image's BusyBox does not build httpd and nginx serves
   the site, so it was unreachable. It is fixed in Alpine main and taken like
