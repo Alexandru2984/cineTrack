@@ -56,7 +56,32 @@ AuditUnavailable = npm_audit.AuditUnavailable
 # GHSA-hqmv-qgp3-jx75. picomatch's
 # GHSA-fc5q-39xc-vjpf was accepted on 2026-11-18 because no release fixed it,
 # and removed on 2026-11-22 because GitHub had withdrawn the advisory itself.
-ACCEPTED: dict[tuple[str, str], tuple[str, str]] = {}
+ACCEPTED: dict[tuple[str, str], tuple[str, str]] = {
+    # glob GHSA-c6wh-w8c3-cv3g (moderate, 2026-12-04): an absolute `ignore`
+    # pattern is dropped when the root path holds braces. The advisory covers
+    # every version up to 14.0.5, but the flaw is in `src/ignore.ts` of the
+    # TypeScript rewrite (glob 9 and later). That code pastes the resolved root
+    # into a pattern string and re-parses it, and the escape it uses leaves
+    # braces alone. The 14.0.7 copies here are past the fix.
+    #
+    # The flagged copies are glob 7.2.3, brought by Jest 29 (jest-config,
+    # jest-runtime, @jest/reporters, and test-exclude under
+    # babel-plugin-istanbul). glob 7 is a different codebase. `common.js`
+    # compiles each ignore pattern exactly as given (`new Minimatch(pattern,
+    # {dot: true})`) and never combines it with root or cwd, so the mechanism
+    # does not exist there. It is also test tooling over this repository's own
+    # paths, none of which hold braces, and nothing of it ships in the app.
+    # There is no patched 7.x, and npm's only "fix" is a major downgrade of
+    # Jest.
+    #
+    # Invalidated by: any change to the glob versions in the lockfile. The
+    # entry is pinned to all of them, so a new copy or an upgrade forces a
+    # fresh look. Remove it once Jest drops glob 7.
+    ("glob", "GHSA-c6wh-w8c3-cv3g"): (
+        "14.0.7|7.2.3",
+        "glob 7.2.3 (Jest 29 test tooling) lacks the root-into-pattern composition the advisory is about",
+    ),
+}
 
 
 def installed_version(package: str) -> str | None:
