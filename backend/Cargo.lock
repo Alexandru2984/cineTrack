@@ -36,9 +36,9 @@ dependencies = [
 
 [[package]]
 name = "actix-http"
-version = "3.22.1"
+version = "3.22.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ef789744a2e6e678dd2dee90b2aecc084022709378f28d9d0eee6d7d299e36b8"
+checksum = "538e4a072ba8ac33259db2fbacd60d6a800a0253e47d90f3ae992bbaca7838d6"
 dependencies = [
  "actix-codec",
  "actix-service",
@@ -56,6 +56,7 @@ dependencies = [
  "http 0.2.12",
  "httparse",
  "httpdate",
+ "impl-more",
  "itoa",
  "language-tags",
  "mime",
@@ -180,9 +181,9 @@ dependencies = [
 
 [[package]]
 name = "actix-web"
-version = "4.20.0"
+version = "4.21.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "618475ea8d22e5ad6e8aefaf9f56253b6ad856a7522716bea0b48bbb772341ff"
+checksum = "c6e038cbbf0d2448cce380005ce6a80bcf83acc9e28cd153b372481968c90cda"
 dependencies = [
  "actix-codec",
  "actix-http",
@@ -517,9 +518,9 @@ dependencies = [
 
 [[package]]
 name = "aws-sdk-s3"
-version = "1.161.0"
+version = "1.163.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d9c63e3ca6e56670513469e992759f4a51041603fde329471b29c5c1f5eaeefe"
+checksum = "e9765cbe48081570df401ebc65cae8a9e32912fac5f4cf3c6bdb2547b8ecb62c"
 dependencies = [
  "arc-swap",
  "aws-credential-types",
@@ -708,9 +709,9 @@ dependencies = [
 
 [[package]]
 name = "aws-smithy-runtime-api"
-version = "1.22.0"
+version = "1.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0b79dbb5331ccd297686df811d50ab3f39db171f5c765372a69272a0990b014"
+checksum = "20b0ce5fd8f8ec576f6737cf9a3a02172fddad2b90b8874577a4647fab11425c"
 dependencies = [
  "aws-smithy-async",
  "aws-smithy-runtime-api-macros",
@@ -2197,9 +2198,9 @@ dependencies = [
 
 [[package]]
 name = "impl-more"
-version = "0.3.1"
+version = "0.3.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "35a84fd5aa25fae5c0f4a33d9cac2ca017fc622cbd089be2229993514990f870"
+checksum = "a41ae4255f9f994320051d8b3014430cc61d82f44e8704ecbd3e697f05897422"
 
 [[package]]
 name = "indexmap"
@@ -2341,9 +2342,9 @@ checksum = "09edd9e8b54e49e587e4f6295a7d29c3ea94d469cb40ab8ca70b288248a81db2"
 
 [[package]]
 name = "lettre"
-version = "0.11.24"
+version = "0.11.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f294f3d7cdb313e578acef7d7727d4e8d897e0fcd0d6d58c19959cec95073f19"
+checksum = "15000d8223b52e56d577590183331413c0ef732ebdd9c9b6aebce15824aba899"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3274,9 +3275,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.1"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47d7069beb7d6ac7b9acd1039986e73443f24234f41074da099d6f994ac9ad19"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures",
