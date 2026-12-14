@@ -28,3 +28,21 @@ CVE-2026-14456
 # Revisit when Debian ships a fixed libssl3, or if any dependency switches to
 # native-tls or openssl-sys.
 CVE-2026-84782
+
+# CVE-2026-136270 — glibc privilege escalation in AT_SECURE programs through
+# OUTPUT_CHARSET.
+#
+# Debian fixed it in bookworm-security (2.36-9+deb12u15, DLA-4975-1), but the
+# newest gcr.io/distroless/cc-debian12:nonroot still carries deb12u14 (checked
+# 2026-12-14, index sha256:9dac0a79…). The backend loads libc, so the claim is
+# not that the library is absent. It is that no AT_SECURE program can run: the
+# kernel sets AT_SECURE only when exec raises privileges (setuid, setgid or
+# file capabilities). The image has no setuid or setgid file (0 of 1788 in
+# that base), there is no shell to exec one from, the one process runs as
+# nonroot, and compose runs it with no-new-privileges, every capability
+# dropped and a read-only root, so no exec can gain privileges at all.
+#
+# Expires 2027-01-15 so the scan fails again if distroless has not shipped the
+# fix by then; bump the base digest and delete this entry when it does. The
+# guard test checks the nonroot user, distroless base and compose hardening.
+CVE-2026-136270 exp:2027-01-15

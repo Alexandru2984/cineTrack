@@ -150,6 +150,29 @@ and release versions follow semantic versioning.
   step. There is no patched 7.x. The exception is pinned to every glob version
   in the lockfile, so any change re-opens it.
 
+- lettre moves to 0.11.26 for five advisories published on 2026-12-09:
+  RUSTSEC-2026-0669 (line breaks in SMTP command arguments), RUSTSEC-2026-0668
+  (CR and LF in custom header names), RUSTSEC-2026-0666 (quadratic line-ending
+  conversion), RUSTSEC-2026-0665 (`FileTransport` path traversal) and
+  RUSTSEC-2026-0667 (predictable MIME boundaries on wasm32). serde_json moves to
+  1.0.157 for RUSTSEC-2026-0650 (stack overflow parsing a `Value` from untrusted
+  input), RUSTSEC-2026-0649 and RUSTSEC-2026-0659. serde 1.0.229 and
+  pin-project-lite 0.2.17, both yanked, move to 1.0.230 and 0.2.19.
+- The cookie RUSTSEC-2026-0594 exception is retired: the backend now takes
+  cookie 0.18.4 through actix-web 4.21's `cookies-0_18` feature, and cookie
+  0.16 is gone from the build.
+- css-what GHSA-2xp8-p559-r942, GHSA-4x64-245j-54h4 and GHSA-9j36-46c5-8qff
+  (2026-12-10) are accepted after review for mobile's css-what 6.2.2. It is
+  reached only through `react-native-svg/css`, which the app never imports, so
+  it is not bundled. The fix is css-what 8.1, which css-select 5 and the
+  latest react-native-svg do not accept. A test fails if app code imports it.
+- glibc CVE-2026-136270 (privilege escalation in setuid programs through
+  OUTPUT_CHARSET) is accepted in the backend image until 2027-01-15. Debian has
+  fixed it, but distroless has not yet published an image with the fix. The
+  image has no setuid or setgid file, runs as nonroot, and runs under
+  no-new-privileges, so no program in it runs with AT_SECURE. A check holds
+  those conditions.
+
 - The frontend image takes BusyBox 1.37.0-r32 for CVE-2026-140044 (HIGH,
   BusyBox httpd). The image's BusyBox does not build httpd and nginx serves
   the site, so it was unreachable. It is fixed in Alpine main and taken like

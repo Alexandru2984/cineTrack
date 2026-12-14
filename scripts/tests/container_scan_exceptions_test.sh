@@ -38,6 +38,21 @@ for finding in "${ignored[@]}"; do
           || fail "$finding assumes $feature is in use; it is gone"
       done
       ;;
+    CVE-2026-136270)
+      # Accepted because no exec in the backend container can raise privileges,
+      # so the kernel never marks a program AT_SECURE: distroless with no
+      # setuid files or shell, a nonroot user, and no-new-privileges.
+      dockerfile="$ROOT_DIR/backend/Dockerfile.prod"
+      grep -qE '^FROM gcr\.io/distroless/cc-debian12:nonroot@sha256:' "$dockerfile" \
+        || fail "$finding assumes the backend runs on distroless cc-debian12:nonroot"
+      grep -qE '^USER nonroot:nonroot$' "$dockerfile" \
+        || fail "$finding assumes the backend image runs as nonroot"
+      backend_service="$(awk '/^  backend:$/ {on = 1; next} on && /^  [a-z-]+:$/ {exit} on' "$ROOT_DIR/docker-compose.prod.yml")"
+      for setting in 'no-new-privileges:true' '- ALL' 'read_only: true'; do
+        grep -Fq -- "$setting" <<<"$backend_service" \
+          || fail "$finding assumes the backend service keeps '$setting' in docker-compose.prod.yml"
+      done
+      ;;
     *)
       fail "$finding has no justification check here; add one or remove the entry"
       ;;

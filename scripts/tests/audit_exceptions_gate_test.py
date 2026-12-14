@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import re
 import unittest
 from pathlib import Path
 
@@ -120,6 +121,31 @@ class FrontendAuditGateTests(AuditGatePolicy, unittest.TestCase):
 
 class MobileAuditGateTests(AuditGatePolicy, unittest.TestCase):
     gate = GATES["mobile"]
+
+    # The css-what acceptance rests on the app never reaching it: css-what
+    # comes only through react-native-svg's separate css entry, and Metro
+    # bundles only what is imported.
+    SVG_CSS_IMPORT = re.compile(r"""['"](?:react-native-svg/css|css-select|css-what)(?:['"/])""")
+
+    def test_the_pattern_recognises_an_import_of_the_svg_css_entry(self) -> None:
+        self.assertRegex("import { SvgCss } from 'react-native-svg/css';", self.SVG_CSS_IMPORT)
+        self.assertRegex('const select = require("css-select");', self.SVG_CSS_IMPORT)
+        self.assertNotRegex("import Svg, { Path } from 'react-native-svg';", self.SVG_CSS_IMPORT)
+
+    def test_the_app_never_imports_the_svg_css_parser(self) -> None:
+        if not any(package == "css-what" for package, _ in self.gate.ACCEPTED):
+            self.skipTest("no css-what exception to back")
+        mobile = ROOT / "mobile"
+        sources = [*mobile.glob("*.js"), *mobile.glob("*.ts")]
+        for pattern in ("*.ts", "*.tsx", "*.js", "*.jsx"):
+            sources.extend((mobile / "src").rglob(pattern))
+        self.assertTrue(sources, "no mobile sources found to check")
+        for path in sources:
+            self.assertNotRegex(
+                path.read_text(encoding="utf-8"),
+                self.SVG_CSS_IMPORT,
+                f"{path.relative_to(ROOT)} imports the SVG css parser that the css-what exception says is never bundled",
+            )
 
 
 if __name__ == "__main__":
