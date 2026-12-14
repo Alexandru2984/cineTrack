@@ -27,31 +27,6 @@ ignore = [
     # puts sqlx-sqlite or libsqlite3-sys into the built tree. The exception
     # check builds the tree and fails if either appears.
     "RUSTSEC-2026-0459",
-
-    # cookie 0.16.2: private cookie nonces can repeat in processes that fork
-    # (RUSTSEC-2026-0594, 2026-11-23).
-    #
-    # The flaw is in `PrivateJar::add` and `PrivateJar::add_original`, which
-    # exist only with cookie's `private` feature. Here cookie comes from
-    # actix-web's `cookies` feature, which enables `percent-encode` and nothing
-    # else; actix-web's own `secure-cookies` is the feature that would turn on
-    # `private`, and it is off. The one cookie this server sets, the refresh
-    # token, is a plain HttpOnly cookie. Independently, the advisory needs a
-    # process that calls fork() and then adds private cookies in more than one
-    # child, and the server never forks.
-    #
-    # Not lifted by a plain upgrade. The fix is cookie 0.18.3. actix-web 4.21.0
-    # (2026-12-04) added an opt-in `cookies-0_18` feature with `*_0_18` cookie
-    # methods, but its default `cookies` feature still pulls cookie ^0.16.
-    # Lifting this means swapping the feature and moving the refresh-token
-    # cookie code in routes/auth.rs and routes/users.rs to those methods. That
-    # waits until 4.21 has been out for a while. GitHub's copy of this advisory
-    # is GHSA-8wcq-xq25-7fhm (Dependabot alert #46).
-    #
-    # Invalidated by: enabling actix-web's `secure-cookies`, anything that
-    # turns on cookie's `private` (or `secure`) feature, or the backend forking.
-    # The exception check asserts all three.
-    "RUSTSEC-2026-0594",
 ]
 
 # RUSTSEC-2026-0258 (h2: unbounded empty DATA frames) used to be ignored here.
@@ -66,6 +41,14 @@ ignore = [
 # so re-enabling it brings the advisory back into view rather than silently
 # restoring vulnerable code.
 
+# RUSTSEC-2026-0594 (cookie 0.16: private cookie nonces can repeat after a
+# fork) was accepted here from 2026-11-23, because only cookie's `private`
+# feature compiles the flawed code and it was off. It was retired on 2026-12-14
+# by dropping cookie 0.16 instead: actix-web 4.21 takes cookie 0.18 through its
+# `cookies-0_18` feature, which replaces `cookies`, and the refresh-token code
+# in routes/auth.rs and routes/users.rs uses the `*_0_18` methods. Turning
+# `cookies` back on brings cookie 0.16 back, and `cargo audit` fails on it.
+
 # Warnings, recorded rather than left to be rediscovered.
 #
 # `cargo audit` reports these without failing, so a green run has always
@@ -74,12 +57,15 @@ ignore = [
 # that: a green gate expresses an acceptance policy, not a zero-vulnerability
 # inventory.
 #
-# pin-utils 0.1.0 is unmaintained (RUSTSEC-2026-0441, 2026-10-01). It comes
-# through aws-smithy-http for the S3 client that uploads backups to R2. The
-# advisory reports no flaw in its code: it is two pinning macros that the
-# standard library has since absorbed (`std::pin::pin!`). It goes when
-# aws-smithy-http stops depending on it.
+# chrono 0.4 is unmaintained (RUSTSEC-2026-0543, 2026-09-14; informational, no
+# flaw reported). The backend uses it directly for timestamps in some 50
+# modules, and sqlx's `chrono` feature maps Postgres timestamps to it. Leaving
+# it means moving every timestamp type and the sqlx feature to `time` or
+# `jiff` at once, which is a migration of its own rather than a dependency
+# bump. It is recorded here so the next reader does not have to work that out.
 #
-# The one before it was chacha20 0.10.0, yanked and reached through `rand`; it
-# went away in October 2026 when the lockfile moved to chacha20 0.10.2, a
-# compatible release that was never yanked.
+# Earlier warnings, now gone: pin-utils 0.1.0 (unmaintained, RUSTSEC-2026-0441)
+# left with an aws-smithy update on 2026-11-09; chacha20 0.10.0 (yanked, through
+# `rand`) went in October 2026 with the move to 0.10.2; and the yanked serde
+# 1.0.229 and pin-project-lite 0.2.17 were updated to 1.0.230 and 0.2.19 on
+# 2026-12-14.

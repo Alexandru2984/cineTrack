@@ -993,7 +993,7 @@ async fn delete_account(
     crate::metrics::record_security_event(crate::metrics::SecurityEvent::AccountDeleted);
 
     Ok(HttpResponse::Ok()
-        .cookie(crate::routes::auth::clear_refresh_cookie(config.get_ref()))
+        .cookie_0_18(crate::routes::auth::clear_refresh_cookie(config.get_ref()))
         .json(serde_json::json!({"message": "Account deleted"})))
 }
 
