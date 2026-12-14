@@ -81,6 +81,35 @@ ACCEPTED: dict[tuple[str, str], tuple[str, str]] = {
         "14.0.7|7.2.3",
         "glob 7.2.3 (Jest 29 test tooling) lacks the root-into-pattern composition the advisory is about",
     ),
+    # css-what GHSA-2xp8-p559-r942, GHSA-4x64-245j-54h4 and GHSA-9j36-46c5-8qff
+    # (moderate, 2026-12-10): deeply nested selectors overflow the stack when
+    # parsed or serialized, and structural delimiters in a selector are
+    # re-emitted as given. All three need a selector from an untrusted source.
+    #
+    # css-what 6.2.2 is here only through css-select 5, which react-native-svg
+    # uses for the `<style>` support in its separate `react-native-svg/css`
+    # entry (SvgCss, SvgCssUri, LocalSvg). The main `react-native-svg` entry
+    # never imports it. The app draws its few SVGs as components from the main
+    # entry, and Metro bundles only what is imported, so no selector is ever
+    # parsed. The fix is css-what 8.1, a new major that css-select 5 does not
+    # accept, and react-native-svg 15.16.2 (the latest) still requires
+    # css-select 5. `scripts/tests/audit_exceptions_gate_test.py` fails if app
+    # code imports the css entry, css-select or css-what.
+    #
+    # Invalidated by: any change to the css-what version, or an import of the
+    # css entry. Remove these once react-native-svg moves to a fixed css-select.
+    ("css-what", "GHSA-2xp8-p559-r942"): (
+        "6.2.2",
+        "css-what is reached only through react-native-svg/css, which the app never imports, so no selector is parsed",
+    ),
+    ("css-what", "GHSA-4x64-245j-54h4"): (
+        "6.2.2",
+        "css-what is reached only through react-native-svg/css, which the app never imports, so no selector is emitted",
+    ),
+    ("css-what", "GHSA-9j36-46c5-8qff"): (
+        "6.2.2",
+        "css-what is reached only through react-native-svg/css, which the app never imports, so no selector is serialized",
+    ),
 }
 
 
