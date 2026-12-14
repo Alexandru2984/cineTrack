@@ -1,5 +1,5 @@
 use actix_web::{
-    cookie::{time::Duration as CookieDuration, Cookie, SameSite},
+    cookie_0_18::{time::Duration as CookieDuration, Cookie, SameSite},
     http::header,
     web, HttpRequest, HttpResponse, HttpResponseBuilder,
 };
@@ -86,7 +86,7 @@ async fn register(
     )
     .await?;
     Ok(HttpResponse::Created()
-        .cookie(refresh_cookie(&refresh_token, config.get_ref(), persistent))
+        .cookie_0_18(refresh_cookie(&refresh_token, config.get_ref(), persistent))
         .json(resp))
 }
 
@@ -109,7 +109,7 @@ async fn login(
     )
     .await?;
     Ok(HttpResponse::Ok()
-        .cookie(refresh_cookie(&refresh_token, config.get_ref(), persistent))
+        .cookie_0_18(refresh_cookie(&refresh_token, config.get_ref(), persistent))
         .json(resp))
 }
 
@@ -213,7 +213,7 @@ async fn logout(
     }
 
     Ok(HttpResponse::Ok()
-        .cookie(clear_refresh_cookie(config.get_ref()))
+        .cookie_0_18(clear_refresh_cookie(config.get_ref()))
         .json(serde_json::json!({"message": "Logged out successfully"})))
 }
 
@@ -239,7 +239,7 @@ async fn refresh(
         services::auth::refresh_token(pool.get_ref(), config.get_ref(), &client, &refresh_token)
             .await?;
     Ok(HttpResponse::Ok()
-        .cookie(refresh_cookie(
+        .cookie_0_18(refresh_cookie(
             &new_refresh_token,
             config.get_ref(),
             persistent,
@@ -295,7 +295,7 @@ async fn change_password(
 
     // All refresh tokens were revoked; drop the current session's cookie too.
     Ok(HttpResponse::Ok()
-        .cookie(clear_refresh_cookie(config.get_ref()))
+        .cookie_0_18(clear_refresh_cookie(config.get_ref()))
         .json(serde_json::json!({"message": "Password changed successfully"})))
 }
 
@@ -345,7 +345,7 @@ async fn reset_password(
         .await?;
 
     Ok(HttpResponse::Ok()
-        .cookie(clear_refresh_cookie(config.get_ref()))
+        .cookie_0_18(clear_refresh_cookie(config.get_ref()))
         .json(serde_json::json!({"message": "Password reset successfully"})))
 }
 
@@ -494,7 +494,7 @@ async fn list_sessions(
 ) -> Result<HttpResponse, AppError> {
     let user_id = require_auth(&req).await?;
     let current = req
-        .cookie(REFRESH_COOKIE_NAME)
+        .cookie_0_18(REFRESH_COOKIE_NAME)
         .map(|cookie| cookie.value().to_owned())
         .filter(|token| !token.is_empty());
     let sessions =
@@ -539,7 +539,7 @@ async fn logout_all_sessions(
     let client = client_info(&req);
     services::auth::logout_all_sessions(pool.get_ref(), &client, user_id).await?;
     Ok(HttpResponse::Ok()
-        .cookie(clear_refresh_cookie(config.get_ref()))
+        .cookie_0_18(clear_refresh_cookie(config.get_ref()))
         .json(serde_json::json!({"message": "Signed out of all sessions"})))
 }
 
@@ -575,14 +575,14 @@ fn refresh_token_from_request<T>(req: &HttpRequest, body: Option<&T>) -> Option<
 where
     T: RefreshTokenPayload,
 {
-    req.cookie(REFRESH_COOKIE_NAME)
+    req.cookie_0_18(REFRESH_COOKIE_NAME)
         .map(|cookie| cookie.value().to_owned())
         .filter(|token| !token.is_empty())
         .or_else(|| body.map(|payload| payload.refresh_token().to_owned()))
 }
 
 fn enforce_cookie_origin(req: &HttpRequest, config: &Config) -> Result<(), AppError> {
-    if req.cookie(REFRESH_COOKIE_NAME).is_none() {
+    if req.cookie_0_18(REFRESH_COOKIE_NAME).is_none() {
         return Ok(());
     }
 
@@ -623,7 +623,7 @@ impl RefreshTokenPayload for LogoutRequest {
 }
 
 fn refresh_cookie(token: &str, config: &Config, persistent: bool) -> Cookie<'static> {
-    let mut builder = Cookie::build(REFRESH_COOKIE_NAME, token.to_string())
+    let mut builder = Cookie::build((REFRESH_COOKIE_NAME, token.to_string()))
         .http_only(true)
         .secure(config.is_production())
         .same_site(SameSite::Strict)
@@ -636,17 +636,17 @@ fn refresh_cookie(token: &str, config: &Config, persistent: bool) -> Cookie<'sta
     if persistent {
         builder = builder.max_age(CookieDuration::days(config.jwt_refresh_expiry_days));
     }
-    builder.finish()
+    builder.build()
 }
 
 pub(crate) fn clear_refresh_cookie(config: &Config) -> Cookie<'static> {
-    Cookie::build(REFRESH_COOKIE_NAME, "")
+    Cookie::build((REFRESH_COOKIE_NAME, ""))
         .http_only(true)
         .secure(config.is_production())
         .same_site(SameSite::Strict)
         .path(REFRESH_COOKIE_PATH)
         .max_age(CookieDuration::seconds(0))
-        .finish()
+        .build()
 }
 
 #[cfg(test)]
@@ -722,7 +722,7 @@ mod tests {
     fn cookie_request_accepts_configured_origin() {
         let config = test_config("production");
         let req = actix_web::test::TestRequest::default()
-            .cookie(Cookie::new(REFRESH_COOKIE_NAME, "token"))
+            .cookie_0_18(Cookie::new(REFRESH_COOKIE_NAME, "token"))
             .insert_header(("Origin", "http://localhost:5173"))
             .to_http_request();
 
@@ -733,10 +733,10 @@ mod tests {
     fn cookie_request_rejects_missing_or_cross_site_origin() {
         let config = test_config("production");
         let missing = actix_web::test::TestRequest::default()
-            .cookie(Cookie::new(REFRESH_COOKIE_NAME, "token"))
+            .cookie_0_18(Cookie::new(REFRESH_COOKIE_NAME, "token"))
             .to_http_request();
         let cross_site = actix_web::test::TestRequest::default()
-            .cookie(Cookie::new(REFRESH_COOKIE_NAME, "token"))
+            .cookie_0_18(Cookie::new(REFRESH_COOKIE_NAME, "token"))
             .insert_header(("Origin", "https://attacker.example"))
             .to_http_request();
 
