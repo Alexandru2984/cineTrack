@@ -1,12 +1,12 @@
 /// Scrubbing an identity's key material, kept apart from `core.ts`.
 ///
-/// The encryption store calls this on every sign-out, and the store is part of
-/// the initial route. Imported from `core.ts`, it pulled every crypto primitive
-/// onto that route with it — from September to December 2026, unnoticed until
-/// a crypto library update pushed the route over its budget. `session.ts` and
-/// `derive.ts` already go out of their way to keep that code off the route;
-/// this keeps the store from undoing it. `check_bundle_budget.mjs` fails if the
-/// primitives reach the initial route again.
+/// The encryption store calls this on every sign-out. On the web the store is
+/// part of the initial route, and importing this from `core.ts` pulled every
+/// crypto primitive onto that route with it — from September to December 2026,
+/// unnoticed until a crypto library update pushed the route over its budget;
+/// `bench/frontend/check_bundle_budget.mjs` now fails if that happens again.
+/// The native client keeps the same layout, so `core.ts` stays identical on
+/// both (`scripts/tests/crypto_core_parity_test.sh`).
 import type { IdentityKeyPair } from '@/lib/crypto/core';
 
 /** Best-effort scrub of an identity's private key bytes before it is dropped.
