@@ -77,6 +77,11 @@ and release versions follow semantic versioning.
   its randomness from `crypto.getRandomValues`, which React Native does not
   provide, so setup failed on every phone before anything reached the server;
   the app now supplies it from expo-crypto.
+- The web app's first page load is 26.5 KiB (gzipped) lighter, about 15%. The
+  message-encryption code loads only when a conversation needs it, as it was
+  meant to; since September a sign-out helper imported from the same module
+  had been pulling all of it onto every page. The bundle check now fails if
+  that code reaches the initial route again.
 
 ### Security
 
@@ -149,6 +154,10 @@ and release versions follow semantic versioning.
   ignore pattern. glob 7 compiles ignore patterns as given and has no such
   step. There is no patched 7.x. The exception is pinned to every glob version
   in the lockfile, so any change re-opens it.
+
+- semver moves to 6.3.2 and 7.8.6 on web and mobile for GHSA-rfgr-cjwv-66j6
+  (2026-12-15), a ReDoS in range parsing. Both releases are published from
+  the node-semver repository with SLSA provenance.
 
 - lettre moves to 0.11.26 for five advisories published on 2026-12-09:
   RUSTSEC-2026-0669 (line breaks in SMTP command arguments), RUSTSEC-2026-0668
