@@ -43,6 +43,15 @@ const initialReferences = [
   ),
 ];
 
+// The message-encryption primitives (lib/crypto/core.ts and the @noble
+// libraries under it) load on demand, when a conversation needs them. From
+// September to December 2026 a single static import of a two-line helper put
+// all of them on the initial route, about 26 KiB gzipped for every visitor, and
+// the size budget alone did not notice until a library update crossed it. These
+// strings appear only in that code: core.ts's key-derivation labels and the
+// AES-GCM error from @noble/ciphers.
+const lazyOnlyMarkers = ['vazute/e2ee/', 'aes-gcm: invalid tag'];
+
 let initialGzip = compressedSize(indexPath);
 for (const reference of initialReferences) {
   const file = localFile(reference);
@@ -50,6 +59,14 @@ for (const reference of initialReferences) {
     throw new Error(`initial asset is missing: ${reference}`);
   }
   initialGzip += compressedSize(file);
+  if (reference.endsWith('.js')) {
+    const source = readFileSync(file, 'utf8');
+    for (const marker of lazyOnlyMarkers) {
+      if (source.includes(marker)) {
+        fail(`${reference} is on the initial route and carries the encryption primitives ("${marker}"); load lib/crypto/core lazily`);
+      }
+    }
+  }
 }
 
 const assetFiles = readdirSync(assets)

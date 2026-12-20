@@ -6,7 +6,8 @@
  *  should not be. */
 import { create } from 'zustand';
 
-import { wipeIdentity, type IdentityKeyPair } from '@/lib/crypto/core';
+import type { IdentityKeyPair } from '@/lib/crypto/core';
+import { wipeIdentity } from '@/lib/crypto/wipe';
 import { clearDecryptionCache } from '@/lib/crypto/cache';
 import { forgetIdentity } from '@/lib/crypto/storage';
 import { forgetPins } from '@/lib/crypto/pins';
