@@ -27,6 +27,9 @@ SHARED_FILES=(
   # Whether a contact's key is the one seen before. One platform warning while
   # the other stays quiet is the same silent failure as the rest of this list.
   "src/lib/crypto/trust.ts"
+  # Zeroes private keys on sign-out. It sits outside core.ts only so the web
+  # can keep core off its initial route; it is still part of the core.
+  "src/lib/crypto/wipe.ts"
 )
 
 for relative in "${SHARED_FILES[@]}"; do
