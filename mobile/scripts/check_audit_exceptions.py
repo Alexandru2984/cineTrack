@@ -56,30 +56,27 @@ AuditUnavailable = npm_audit.AuditUnavailable
 # GHSA-hqmv-qgp3-jx75. picomatch's
 # GHSA-fc5q-39xc-vjpf was accepted on 2026-11-18 because no release fixed it,
 # and removed on 2026-11-22 because GitHub had withdrawn the advisory itself.
+# glob's GHSA-c6wh-w8c3-cv3g was accepted from 2026-12-04 for Jest 29's glob 7,
+# which never had the flaw, until the advisory itself was narrowed to the
+# versions that do on 2026-12-21.
 ACCEPTED: dict[tuple[str, str], tuple[str, str]] = {
-    # glob GHSA-c6wh-w8c3-cv3g (moderate, 2026-12-04): an absolute `ignore`
-    # pattern is dropped when the root path holds braces. The advisory covers
-    # every version up to 14.0.5, but the flaw is in `src/ignore.ts` of the
-    # TypeScript rewrite (glob 9 and later). That code pastes the resolved root
-    # into a pattern string and re-parses it, and the escape it uses leaves
-    # braces alone. The 14.0.7 copies here are past the fix.
+    # plist GHSA-rwwr-mcmf-whxp (high, 2026-12-21): a small binary property list
+    # whose objects refer to each other exhausts memory in `parseBinary`. That
+    # parser arrived in a later major. plist 3.1.1, the copy here, is
+    # `lib/build.js` and `lib/parse.js`: XML only, with no `parseBinary` to call.
+    # The range says `< 5.0.1` all the same.
     #
-    # The flagged copies are glob 7.2.3, brought by Jest 29 (jest-config,
-    # jest-runtime, @jest/reporters, and test-exclude under
-    # babel-plugin-istanbul). glob 7 is a different codebase. `common.js`
-    # compiles each ignore pattern exactly as given (`new Minimatch(pattern,
-    # {dot: true})`) and never combines it with root or cwd, so the mechanism
-    # does not exist there. It is also test tooling over this repository's own
-    # paths, none of which hold braces, and nothing of it ships in the app.
-    # There is no patched 7.x, and npm's only "fix" is a major downgrade of
-    # Jest.
+    # It is reached through @expo/config-plugins > xcode > simple-plist, which
+    # generates the iOS project from this repository's own files on a build
+    # machine. simple-plist requires it as CommonJS with a default export, and
+    # 5.x is ES modules without one, so an override would break that path.
+    # Nothing of it ships in the app.
     #
-    # Invalidated by: any change to the glob versions in the lockfile. The
-    # entry is pinned to all of them, so a new copy or an upgrade forces a
-    # fresh look. Remove it once Jest drops glob 7.
-    ("glob", "GHSA-c6wh-w8c3-cv3g"): (
-        "14.0.7|7.2.3",
-        "glob 7.2.3 (Jest 29 test tooling) lacks the root-into-pattern composition the advisory is about",
+    # Invalidated by: any change to the plist version. Remove it once
+    # simple-plist or xcode moves to a fixed one.
+    ("plist", "GHSA-rwwr-mcmf-whxp"): (
+        "3.1.1",
+        "plist 3.1.1 parses XML only and has none of the binary parser the advisory is about",
     ),
     # css-what GHSA-2xp8-p559-r942, GHSA-4x64-245j-54h4 and GHSA-9j36-46c5-8qff
     # (moderate, 2026-12-10): deeply nested selectors overflow the stack when
