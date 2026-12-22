@@ -423,7 +423,11 @@ function ImportCard() {
   };
 
   return (
-    <section className="rounded-lg border border-[hsl(var(--border))] p-6">
+    <section
+      id="import"
+      tabIndex={-1}
+      className="scroll-mt-20 rounded-lg border border-[hsl(var(--border))] p-6 focus:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
+    >
       <h2 className="flex items-center gap-2 text-lg font-semibold">
         <DownloadCloud className="h-5 w-5 text-[hsl(var(--primary))]" /> {t('settings.importTitle')}
       </h2>
@@ -1223,7 +1227,9 @@ export default function SettingsPage() {
           ? 'delete-account'
           : location.hash === '#services'
             ? 'services'
-            : null;
+            : location.hash === '#import'
+              ? 'import'
+              : null;
     if (!targetId) return;
     const frame = requestAnimationFrame(() => {
       const target = document.getElementById(targetId);

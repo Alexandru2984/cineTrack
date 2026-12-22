@@ -4,6 +4,7 @@ import { useActivityFeed } from '@/hooks/useSocial';
 import { useAuthStore } from '@/store/auth';
 import { MediaCard } from '@/components/MediaCard';
 import { ActivityList } from '@/components/ActivityList';
+import { PosterWall } from '@/components/PosterWall';
 import { Tonight } from '@/components/Tonight';
 import { UpNextEpisodes } from '@/components/UpNextEpisodes';
 import { RecapBanner } from '@/components/recap/RecapBanner';
@@ -12,8 +13,11 @@ import { useTrackingLookupBatch } from '@/hooks/useTracking';
 import type { TmdbSearchResult, TrackingStatus } from '@/types';
 import CalendarHeatmap from 'react-calendar-heatmap';
 import 'react-calendar-heatmap/dist/styles.css';
-import { Link } from 'react-router';
-import { Activity, Clock, Film, Flame, RefreshCw, Search, Sparkles, Tv, X } from 'lucide-react';
+import { useState } from 'react';
+import { Activity, Clock, Film, Flame, RefreshCw, Sparkles, Tv, X } from 'lucide-react';
+
+/** Under this, the posters are still offered. */
+const SMALL_LIBRARY = 10;
 
 export default function Dashboard() {
   const t = useT();
@@ -62,12 +66,14 @@ export default function Dashboard() {
    *  do. The rows of posters below were the only way in, and nothing said so.
    *
    *  So when there is nothing to summarise, this stops pretending to summarise
-   *  and asks for the first title instead. */
+   *  and puts up posters to tap instead. */
   const hasNothingTracked =
-    stats !== undefined &&
-    stats.total_movies === 0 &&
-    stats.total_shows === 0 &&
-    stats.total_episodes === 0;
+    stats !== undefined && stats.library_size === 0 && stats.total_episodes === 0;
+
+  // Stays for as long as the page does: the tenth title must not take the
+  // posters away from under somebody still tapping them.
+  const [offerWall, setOfferWall] = useState(false);
+  if (stats !== undefined && stats.library_size < SMALL_LIBRARY && !offerWall) setOfferWall(true);
 
   return (
     <div className="mx-auto max-w-7xl space-y-7 px-4 py-6 sm:space-y-8 sm:py-8">
@@ -85,13 +91,13 @@ export default function Dashboard() {
 
       {stats && !hasNothingTracked && <Tonight />}
 
+      {offerWall && <PosterWall startOpen={hasNothingTracked} />}
+
       {/* Kept even on a first visit. "You're caught up" is thin comfort with an
           empty library, but hiding it needed the stats summary to refresh in
           lockstep with the queue — and it does not, so the panel vanished and
           returned in the middle of marking an episode watched. */}
       <UpNextEpisodes />
-
-      {hasNothingTracked ? <GetStarted /> : null}
 
       {stats && !hasNothingTracked && <RecapBanner />}
 
@@ -234,34 +240,6 @@ export default function Dashboard() {
       </div>
       )}
     </div>
-  );
-}
-
-/** The one thing a first visit needs: what to do, and where. */
-function GetStarted() {
-  const t = useT();
-  return (
-    <section className="rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6">
-      <h2 className="flex items-center gap-2 text-lg font-semibold">
-        <Sparkles className="h-5 w-5 text-[hsl(var(--primary))]" aria-hidden="true" />
-        {t('dashboard.startTitle')}
-      </h2>
-      <p className="mt-2 max-w-prose text-sm text-[hsl(var(--muted-foreground))]">
-        {t('dashboard.startBody')}
-      </p>
-      <div className="mt-4 flex flex-wrap items-center gap-3">
-        <Link
-          to="/search"
-          className="inline-flex items-center gap-2 rounded-lg bg-[hsl(var(--primary))] px-4 py-2 text-sm font-medium text-[hsl(var(--primary-foreground))] transition-opacity hover:opacity-90"
-        >
-          <Search className="h-4 w-4" aria-hidden="true" />
-          {t('dashboard.startAction')}
-        </Link>
-        <span className="text-sm text-[hsl(var(--muted-foreground))]">
-          {t('dashboard.startBrowse')}
-        </span>
-      </div>
-    </section>
   );
 }
 

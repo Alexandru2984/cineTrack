@@ -43,6 +43,8 @@ vi.mock('@/components/ActivityList', () => ({
   ActivityList: () => <div>Activity fixture</div>,
 }));
 
+vi.mock('@/components/PosterWall', () => ({ PosterWall: () => <div>Posters fixture</div> }));
+
 vi.mock('@/components/Tonight', () => ({
   Tonight: () => <div>Tonight fixture</div>,
 }));
@@ -77,12 +79,12 @@ describe('Dashboard discovery', () => {
   });
 
   it('offers something for tonight only to somebody with a list', () => {
-    const stats = { total_movies: 0, total_shows: 0, total_episodes: 0, total_hours: 0 };
+    const stats = { library_size: 0, total_movies: 0, total_shows: 0, total_episodes: 0, total_hours: 0 };
     mocks.stats = { ...stats, current_streak: 0 };
     const { rerender } = render(<MemoryRouter><Dashboard /></MemoryRouter>);
     expect(screen.queryByText('Tonight fixture')).not.toBeInTheDocument();
 
-    mocks.stats = { ...mocks.stats, total_movies: 1 };
+    mocks.stats = { ...mocks.stats, library_size: 1 };
     rerender(<MemoryRouter><Dashboard /></MemoryRouter>);
     expect(screen.getByText('Tonight fixture')).toBeVisible();
   });

@@ -14,7 +14,7 @@ import Dashboard from '@/pages/Dashboard';
  *  only way in, and nothing pointed at them.
  *
  *  These assertions are about that: when there is nothing to summarise, the
- *  page must ask for the first title instead of reporting zero six ways.
+ *  page must put up something to tap instead of reporting zero six ways.
  */
 const mocks = vi.hoisted(() => ({
   stats: vi.fn(),
@@ -49,6 +49,12 @@ vi.mock('@/components/MediaCard', () => ({
   MediaCard: ({ item }: { item: { title?: string } }) => <div>{item.title}</div>,
 }));
 
+vi.mock('@/components/PosterWall', () => ({
+  PosterWall: ({ startOpen }: { startOpen: boolean }) => (
+    <div>Posters {startOpen ? 'open' : 'closed'}</div>
+  ),
+}));
+
 vi.mock('@/components/ActivityList', () => ({
   ActivityList: () => <div>Activity fixture</div>,
 }));
@@ -62,6 +68,7 @@ vi.mock('react-calendar-heatmap', () => ({
 }));
 
 const EMPTY = {
+  library_size: 0,
   total_movies: 0,
   total_shows: 0,
   total_episodes: 0,
@@ -98,12 +105,10 @@ describe('Dashboard on a first visit', () => {
     });
   });
 
-  it('asks for the first title instead of reporting zero', () => {
+  it('puts up posters to tap instead of reporting zero', () => {
     renderDashboard();
 
-    expect(screen.getByRole('heading', { name: /add something you have watched/i })).toBeInTheDocument();
-    const action = screen.getByRole('link', { name: /search for a title/i });
-    expect(action).toHaveAttribute('href', '/search');
+    expect(screen.getByText('Posters open')).toBeInTheDocument();
   });
 
   it('does not greet a first-time member as though they had been here before', () => {
@@ -137,7 +142,7 @@ describe('Dashboard on a first visit', () => {
     mocks.stats.mockReturnValue({ data: { ...EMPTY, total_episodes: 1 } });
     renderDashboard();
 
-    expect(screen.queryByRole('heading', { name: /add something you have watched/i })).not.toBeInTheDocument();
+    expect(screen.queryByText('Posters open')).not.toBeInTheDocument();
     expect(screen.getByText('Heatmap fixture')).toBeInTheDocument();
     expect(screen.getByText(/hours watched/i)).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/welcome back/i);
@@ -194,7 +199,27 @@ describe('Dashboard on a first visit', () => {
     mocks.stats.mockReturnValue({ data: undefined });
     renderDashboard();
 
-    expect(screen.queryByRole('heading', { name: /add something you have watched/i })).not.toBeInTheDocument();
+    expect(screen.queryByText('Posters open')).not.toBeInTheDocument();
     expect(screen.getByText('Heatmap fixture')).toBeInTheDocument();
+  });
+
+  it('keeps the posters offered to a small library, and only for as long as it is one', () => {
+    mocks.stats.mockReturnValue({ data: { ...EMPTY, library_size: 9, total_movies: 9 } });
+    const page = renderDashboard();
+    expect(screen.getByText('Posters closed')).toBeInTheDocument();
+
+    // Tapping goes on past the tenth: they stay until the page is left.
+    mocks.stats.mockReturnValue({ data: { ...EMPTY, library_size: 12, total_movies: 12 } });
+    page.rerender(<MemoryRouter><Dashboard /></MemoryRouter>);
+    expect(screen.getByText('Posters closed')).toBeInTheDocument();
+    page.unmount();
+    renderDashboard();
+    expect(screen.queryByText(/^Posters/)).not.toBeInTheDocument();
+  });
+
+  it('counts a watchlist as a start', () => {
+    mocks.stats.mockReturnValue({ data: { ...EMPTY, library_size: 4 } });
+    renderDashboard();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/welcome back/i);
   });
 });
