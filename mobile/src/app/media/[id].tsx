@@ -27,6 +27,7 @@ import { imageUrl, Poster } from '@/components/poster';
 import { ErrorState, LoadingState } from '@/components/screen-state';
 import { SegmentedControl } from '@/components/segmented-control';
 import { TitleCardButton } from '@/components/title-card-button';
+import { TitleRating } from '@/components/title-rating';
 import { TrackingFeedbackSheet } from '@/components/tracking-feedback-sheet';
 import { WatchProviders } from '@/components/watch-providers';
 import { CommunityRating } from '@/components/community-rating';
@@ -115,6 +116,9 @@ export default function MediaDetailScreen() {
     statusSelection?.mediaKey === mediaKey
       ? statusSelection.status
       : existingStatus ?? null;
+  // Once it is finished, or while there is a rating to change or clear.
+  const offersStars =
+    selectedStatus === 'completed' || typeof existingTracking?.rating === 'number';
   const availableSeasons = seasons.data ?? [];
   const requestedSeason =
     seasonSelection && seasonSelection.mediaId === id
@@ -427,18 +431,12 @@ export default function MediaDetailScreen() {
             <View style={styles.feedbackHeader}>
               <View style={styles.feedbackCopy}>
                 <AppText variant="section">{t('media.yourTake')}</AppText>
-                <View style={styles.feedbackRating}>
-                  <Star
-                    color={theme.warning}
-                    fill={existingTracking.rating ? theme.warning : 'transparent'}
-                    size={18}
-                  />
-                  <AppText variant="label">
-                    {existingTracking.rating
-                      ? t('library.rating', { value: existingTracking.rating })
-                      : t('media.notRated')}
-                  </AppText>
-                </View>
+                {offersStars ? null : (
+                  <View style={styles.feedbackRating}>
+                    <Star color={theme.warning} size={18} />
+                    <AppText variant="label">{t('media.notRated')}</AppText>
+                  </View>
+                )}
               </View>
               <AppButton
                 label={existingTracking.rating || existingTracking.review ? t('common.edit') : t('media.add')}
@@ -450,6 +448,13 @@ export default function MediaDetailScreen() {
                 }}
               />
             </View>
+            {offersStars ? (
+              <TitleRating
+                key={existingTracking.id}
+                trackingId={existingTracking.id}
+                rating={existingTracking.rating}
+              />
+            ) : null}
             {existingTracking.review ? (
               <AppText muted>{existingTracking.review}</AppText>
             ) : (

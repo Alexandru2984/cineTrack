@@ -50,3 +50,24 @@ export function elapsedSince(value: string, now = Date.now()): ElapsedSince {
   const years = Math.floor(days / 365);
   return years === 1 ? { unit: 'aYear' } : { unit: 'years', count: years };
 }
+
+/** `elapsedSince` in words, for the caller's `t`. */
+export function elapsedLabel(
+  t: (key: string, params?: Record<string, string | number>) => string,
+  value: string,
+  now = Date.now(),
+): string {
+  const elapsed = elapsedSince(value, now);
+  switch (elapsed.unit) {
+    case 'days':
+      if (elapsed.count < 1) return t('upNext.today');
+      if (elapsed.count === 1) return t('upNext.yesterday');
+      return t('upNext.daysAgo', { count: elapsed.count });
+    case 'months':
+      return t('upNext.monthsAgo', { count: elapsed.count });
+    case 'aYear':
+      return t('upNext.aYearAgo');
+    case 'years':
+      return t('upNext.yearsAgo', { count: elapsed.count });
+  }
+}

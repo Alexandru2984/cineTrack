@@ -29,6 +29,7 @@ import { MediaTile } from '@/components/media-tile';
 import { Poster } from '@/components/poster';
 import { RecapBanner } from '@/components/recap-banner';
 import { ScreenHeader } from '@/components/screen-header';
+import { Tonight } from '@/components/tonight';
 import { radius, spacing } from '@/constants/theme';
 import {
   useMarkCalendarEpisodeWatched,
@@ -42,26 +43,9 @@ import { useT } from '@/hooks/use-t';
 import { useTheme } from '@/hooks/use-theme';
 import { useWatchlistPreview } from '@/hooks/use-tracking';
 import { getErrorMessage } from '@/lib/http';
-import { elapsedSince, groupUpNext } from '@/lib/up-next';
+import { elapsedLabel, groupUpNext } from '@/lib/up-next';
 import { useAuthStore } from '@/store/auth';
 import type { TrackingItem } from '@/types';
-
-type Translate = ReturnType<typeof useT>;
-
-/** Maps the pure elapsed descriptor to a localized "N days ago" style label. */
-function formatElapsed(t: Translate, value: string): string {
-  const elapsed = elapsedSince(value);
-  switch (elapsed.unit) {
-    case 'days':
-      return t('upNext.daysAgo', { count: elapsed.count });
-    case 'months':
-      return t('upNext.monthsAgo', { count: elapsed.count });
-    case 'aYear':
-      return t('upNext.aYearAgo');
-    case 'years':
-      return t('upNext.yearsAgo', { count: elapsed.count });
-  }
-}
 
 export default function HomeScreen() {
   const theme = useTheme();
@@ -186,7 +170,10 @@ export default function HomeScreen() {
         ) : null}
 
         {stats.data && stats.data.total_movies + stats.data.total_shows > 0 ? (
-          <RecapBanner />
+          <>
+            <Tonight />
+            <RecapBanner />
+          </>
         ) : null}
 
         {stats.data ? (
@@ -244,7 +231,7 @@ upNextGroups.map((group) => (
                       note={
                         group.key === 'dormant'
                           ? t('upNext.watchedAgo', {
-                              when: formatElapsed(t, item.last_watched_at),
+                              when: elapsedLabel(t, item.last_watched_at),
                             })
                           : undefined
                       }
