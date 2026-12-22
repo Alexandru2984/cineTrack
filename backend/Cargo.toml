@@ -42,6 +42,11 @@ prometheus = { version = "0.14", default-features = false }
 aws-sdk-s3 = { version = "=1.163.0", default-features = false, features = ["behavior-version-latest", "default-https-client", "http-1x", "rt-tokio"] }
 aws-smithy-types = "=1.9.5"
 csv = "1.4"
+# Exports to import: Letterboxd hands out a ZIP, MyAnimeList a gzipped XML. Both
+# flate2 and roxmltree were in the tree already, through actix-web and resvg.
+flate2 = "1.1"
+roxmltree = "0.21"
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
 # Draws the yearly recap's share images. No system fonts and no file access: the
 # two fonts are compiled in and posters are handed over as bytes.
 resvg = { version = "0.51", default-features = false, features = ["fontdb", "raster-images"] }

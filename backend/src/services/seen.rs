@@ -37,34 +37,7 @@ pub async fn fill_in(
         return Ok(false);
     };
 
-    // The same gap `backfill_incomplete_seasons` looks for.
-    let missing = sqlx::query_scalar::<_, i32>(
-        r#"SELECT seasons.season_number
-        FROM seasons
-        CROSS JOIN LATERAL (
-            SELECT COUNT(*) AS cached FROM episodes WHERE episodes.season_id = seasons.id
-        ) held
-        WHERE seasons.media_id = $1
-          AND seasons.season_number > 0
-          AND CASE
-              WHEN seasons.episode_count IS NULL THEN held.cached = 0
-              ELSE held.cached < seasons.episode_count
-          END
-        ORDER BY seasons.season_number"#,
-    )
-    .bind(media_id)
-    .fetch_all(pool)
-    .await?;
-    for season_number in missing {
-        match tmdb
-            .refresh_season_episodes(pool, &media, season_number)
-            .await
-        {
-            // Announced and never made: there is nothing in it to have seen.
-            Ok(_) | Err(AppError::NotFound(_)) => {}
-            Err(error) => return Err(error),
-        }
-    }
+    fetch_missing_seasons(pool, tmdb, &media).await?;
 
     let mut tx = pool.begin().await?;
     let history_count = quota::lock_and_count_history(&mut tx, user_id).await?;
@@ -135,6 +108,42 @@ pub async fn fill_in(
         badges::recompute_quietly(pool, user_id, Some(media_id)).await;
     }
     Ok(done)
+}
+
+/// The same gap `backfill_incomplete_seasons` looks for, in one series.
+pub(crate) async fn fetch_missing_seasons(
+    pool: &PgPool,
+    tmdb: &TmdbService,
+    media: &Media,
+) -> Result<(), AppError> {
+    let missing = sqlx::query_scalar::<_, i32>(
+        r#"SELECT seasons.season_number
+        FROM seasons
+        CROSS JOIN LATERAL (
+            SELECT COUNT(*) AS cached FROM episodes WHERE episodes.season_id = seasons.id
+        ) held
+        WHERE seasons.media_id = $1
+          AND seasons.season_number > 0
+          AND CASE
+              WHEN seasons.episode_count IS NULL THEN held.cached = 0
+              ELSE held.cached < seasons.episode_count
+          END
+        ORDER BY seasons.season_number"#,
+    )
+    .bind(media.id)
+    .fetch_all(pool)
+    .await?;
+    for season_number in missing {
+        match tmdb
+            .refresh_season_episodes(pool, media, season_number)
+            .await
+        {
+            // Announced and never made: there is nothing in it to have seen.
+            Ok(_) | Err(AppError::NotFound(_)) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 /// Those a restart or an unwell TMDB left behind. Returns how many were filled

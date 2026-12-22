@@ -710,6 +710,7 @@ async fn export_account_data(
     let import_jobs = sqlx::query_scalar::<_, serde_json::Value>(
         r#"SELECT jsonb_build_object(
             'id', id,
+            'source', source,
             'status', status,
             'totals', totals,
             'error', error,

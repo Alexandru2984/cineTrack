@@ -17,6 +17,10 @@ and release versions follow semantic versioning.
   seen, or wants to see. No dates are asked for, and none are made up: what was
   marked this way counts in totals and hours, and stays out of the streak, the
   heatmap, the recap, and the activity feed.
+- Imports from Letterboxd, IMDb, and MyAnimeList, beside TV Time: send the file
+  each of them exports, as it is. An import adds to the library and replaces
+  nothing in it, so the same file can be sent again. What could not be found is
+  listed.
 - "Still watching these?" in the library: titles marked as being watched and
   untouched for two months, one at a time, to keep, pause, or drop.
 - Complete Romanian and English interfaces across the web and native apps,

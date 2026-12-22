@@ -31,7 +31,7 @@ production/EAS procedure is documented in
 - **Share Pictures** — Send a film, series or episode as a story-sized picture with your status and rating on it, from its own page
 - **Where to Watch** — Region-aware streaming/rent/buy availability on each title (TMDB Watch Providers, powered by JustWatch, cached in PostgreSQL)
 - **TMDB Integration** — Search a daily local catalog and refresh focused metadata/release schedules through bounded background jobs
-- **Import from TV Time** — Upload your TV Time export and bring over your whole library, episode history and rewatches (background job with progress + a matched/unmatched summary)
+- **Imports** — Bring your library over from Letterboxd, IMDb, MyAnimeList, or TV Time by uploading the file each of them exports (background job with progress + a matched/unmatched summary)
 - **Profile Avatars** — Upload a profile picture (stored in Cloudflare R2)
 - **Dark Mode** — Toggle between light and dark themes
 - **Social Features** — Follow or block members, approve or reject requests to private profiles, create custom lists, and report abusive profiles or public lists
@@ -323,13 +323,15 @@ văzute/
 │       ├── models/         # Database models
 │       ├── routes/         # API route handlers
 │       │   ├── calendar.rs # New/upcoming feeds, preferences, episode actions
-│       │   ├── import.rs   # TV Time import (multipart -> background job)
+│       │   ├── import.rs   # Imports (multipart -> background job)
 │       │   ├── assets.rs   # Avatars, R2 asset proxy, poster cache
 │       │   └── ...
 │       ├── services/       # Business logic
 │       │   ├── tmdb.rs     # TMDB client + media/season/episode caching
 │       │   ├── release_schedule.rs # Focused tracked-title release sync
 │       │   ├── importer.rs # TV Time -> TMDB resolution + import pipeline
+│       │   ├── import_files.rs   # Reads Letterboxd, IMDb and MyAnimeList exports
+│       │   ├── library_import.rs # Finds what they hold on TMDB and adds it to the library
 │       │   ├── storage.rs  # Cloudflare R2 (S3) wrapper
 │       │   └── ...
 │       └── utils/          # JWT, password, refresh token helpers
@@ -381,18 +383,28 @@ All endpoints except auth (register/login/refresh) require a valid JWT access to
 | **Push** | Opt-in native release alerts: device registration and per-installation revocation (Expo Push) |
 | **Diagnostics** | Authenticated, self-hosted mobile crash reports (redacted, rate-limited) |
 | **Lists** | Custom user-created lists (public/private) |
-| **Import** | Start a TV Time import (`POST /import/tvtime`, multipart); poll job status |
+| **Import** | Start an import from Letterboxd, IMDb or MyAnimeList (`POST /import/file`, one or more `file` parts) or from TV Time (`POST /import/tvtime`, multipart); poll job status (`GET /import/jobs?all=true`; without `all`, only TV Time's) |
 | **Avatars** | Upload / remove profile picture (`POST`/`DELETE /users/me/avatar`) |
 | **Assets** | Public proxy for R2 objects (`GET /assets/{key}`); TMDB poster cache (`GET /img/{size}/{path}`) |
 
+## Importing from Letterboxd, IMDb and MyAnimeList
+
+**Settings → Import from another app** takes the file as the service hands it out: Letterboxd's ZIP (or the CSV files in it), IMDb's CSV files, MyAnimeList's `.xml.gz`. Which service it is from is read from the contents.
+
+- **Adds, never replaces** — a title already in the library keeps its status, rating and review, and a watch already in the history is not written twice, so the same file can be sent again. The two exceptions fill a gap: a title that was only planned takes the status from the file, and "seen, date unknown" gives way to a date.
+- **Letterboxd** — films by name and year; no match is better than a wrong one, and what was not found is listed. Diary days become watch dates; films only ticked as watched are recorded as seen without a date. Ratings are doubled to ten, likes become favourites. Custom lists are not imported.
+- **IMDb** — by IMDb id. A rated title counts as seen, without a date; the watchlist is planned. Single episodes, video games and podcasts are skipped and counted.
+- **MyAnimeList** — each season is a title of its own there. The community list [Fribb/anime-lists](https://github.com/Fribb/anime-lists) (ODbL 1.0) says which TMDB series and season an id is; the server downloads it when an import needs it (`ANIME_IDS_URL` in the backend's environment points elsewhere). The seasons are put back together, episodes are counted by position, and the start and finish days go on the first and last of them.
+- **Limits** — 16 MB per file, unpacked size included, 24 MB per upload, 5,000 titles, one import at a time per account, and the same per-account quotas as the API.
+
 ## Importing from TV Time
 
-Users migrating from TV Time can bring their history in from **Settings → Import from TV Time**.
+Users migrating from TV Time can bring their history in from **Settings → Import from another app → TV Time**.
 
 - **Input** — the browser-extension export (`shows.json`, `movies.json`) and, optionally, the GDPR `rewatched_episode.csv`.
 - **ID resolution** — TV Time keys shows by **TVDB** id and movies by **IMDB** id; the app is **TMDB**-based, so the importer resolves each via TMDB's `/find` endpoint with a title-search fallback.
 - **Matching** — episodes link by `(season, episode)`; for shows whose numbering diverges from TMDB (e.g. anime, or shows TV Time numbers by year), it falls back to **absolute-position** matching. Watches that TMDB can't represent are still recorded by date (they count toward the heatmap) and reported as "date-only".
-- **Execution** — runs as a bounded background job (`import_jobs` table); the UI polls for status and shows a summary (shows / movies / episodes linked / date-only / unresolved). One non-failed import is reserved atomically per account, at most 100,000 watch events are accepted, and final tracking/history writes commit together under the same per-account quotas as the API.
+- **Execution** — runs as a bounded background job (`import_jobs` table); the UI polls for status and shows a summary (shows / movies / episodes linked / date-only / unresolved). One non-failed TV Time import is reserved atomically per account, at most 100,000 watch events are accepted, and final tracking/history writes commit together under the same per-account quotas as the API.
 - **Data minimization** — raw TV Time exports are parsed in memory and are not retained after the job is accepted.
 
 ## Object Storage & Backups (Cloudflare R2)

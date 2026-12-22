@@ -132,7 +132,7 @@ pub struct RewatchRow {
 }
 
 /// Summary counts written to `import_jobs.totals` and shown in the UI.
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ImportTotals {
     pub shows: i64,
     pub movies: i64,
@@ -140,11 +140,20 @@ pub struct ImportTotals {
     pub episodes_date_only: i64,
     pub rewatches: i64,
     pub unresolved: Vec<String>,
+    /// Of the titles above, those only meant to be watched.
+    #[serde(default)]
+    pub watchlist: i64,
+    #[serde(default)]
+    pub ratings: i64,
+    /// Entries with no place here: single episodes, video games, manga.
+    #[serde(default)]
+    pub skipped: i64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct ImportJobResponse {
     pub id: uuid::Uuid,
+    pub source: String,
     pub status: String,
     pub totals: Option<serde_json::Value>,
     pub error: Option<String>,
