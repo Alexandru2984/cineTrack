@@ -41,6 +41,13 @@ and release versions follow semantic versioning.
 - Films, series and episodes can be sent as a picture from their own page, on
   web and mobile: the poster or the episode's still, what the member is saying
   about it (watched, watching, want to watch) and the rating they gave.
+- "What do I watch tonight?" on the home screen, on web and mobile: three titles
+  from the member's own list, a film, a series to start and one to go on with,
+  each with the reason it was picked and where it can be watched. The picks can
+  be narrowed to a film or an episode and to a genre, "Others" shows three more,
+  and "Not interested" stops suggesting a title without taking it off the list.
+- A finished title offers ten stars on its own page, for whoever wants to rate
+  it. Nothing asks for a rating, and it can be cleared at any time.
 
 ### Changed
 

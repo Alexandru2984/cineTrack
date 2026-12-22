@@ -244,6 +244,43 @@ export interface BecauseYouWatched {
   results: TmdbSearchResult[];
 }
 
+export interface TonightNextEpisode {
+  season_number: number;
+  episode_number: number;
+  last_watched_at: string;
+}
+
+export type TonightReason =
+  | { kind: 'next_episode' }
+  | { kind: 'taste'; genres: string[] }
+  | { kind: 'well_rated' }
+  | { kind: 'on_list' };
+
+export interface TonightPick {
+  media_id: string;
+  tmdb_id: number;
+  media_type: 'movie' | 'tv';
+  title: string;
+  poster_path: string | null;
+  release_date: string | null;
+  runtime_minutes: number | null;
+  vote_average: number | null;
+  added_at: string;
+  next_episode: TonightNextEpisode | null;
+  reason: TonightReason;
+}
+
+export interface TonightGenre {
+  key: string;
+  name: string;
+  count: number;
+}
+
+export interface TonightResponse {
+  picks: TonightPick[];
+  genres: TonightGenre[];
+}
+
 export interface DiscoveryResponse {
   recommendations: TmdbSearchResult[];
   personalized: boolean;

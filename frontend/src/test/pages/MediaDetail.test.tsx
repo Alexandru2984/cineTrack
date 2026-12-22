@@ -32,6 +32,10 @@ vi.mock('@/components/TitleCardButton', () => ({
   TitleCardButton: (props: object) => <div data-testid="card">{JSON.stringify(props)}</div>,
 }));
 
+vi.mock('@/components/TitleRating', () => ({
+  TitleRating: ({ rating }: { rating: number | null }) => <div>Stars: {String(rating)}</div>,
+}));
+
 vi.mock('@/hooks/useMedia', () => ({
   useMediaDetail: () => ({
     data: {
@@ -158,6 +162,21 @@ describe('MediaDetail episode tracking', () => {
       'aria-pressed',
       'true',
     );
+  });
+
+  it('offers the stars once a title is finished, or while it has a rating to clear', () => {
+    const tracked = (status: string, rating: number | null) => {
+      mocks.useTrackingLookup.mockReturnValue({ data: { id: 'entry', status, rating } });
+      const { unmount } = renderPage();
+      const stars = screen.queryByText(/^Stars/)?.textContent ?? null;
+      unmount();
+      return stars;
+    };
+
+    expect(tracked('watching', null)).toBeNull();
+    expect(tracked('completed', null)).toBe('Stars: null');
+    expect(tracked('completed', 8)).toBe('Stars: 8');
+    expect(tracked('watching', 8)).toBe('Stars: 8');
   });
 
   it('selects seasons and marks only unwatched episodes', async () => {

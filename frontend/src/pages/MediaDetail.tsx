@@ -15,6 +15,7 @@ import {
 } from '@/hooks/useTracking';
 import { LoadingSpinner } from '@/components/LoadingSpinner';
 import { TitleCardButton } from '@/components/TitleCardButton';
+import { TitleRating } from '@/components/TitleRating';
 import { AddToListDialog } from '@/components/AddToListDialog';
 import { WatchProviders } from '@/components/WatchProviders';
 import { CommunityRating } from '@/components/CommunityRating';
@@ -354,6 +355,13 @@ export default function MediaDetail() {
                 name={String(media.tmdb_id)}
               />
             </div>
+            {tracking.data && (trackingStatus === 'completed' || tracking.data.rating !== null) && (
+              <TitleRating
+                key={tracking.data.id}
+                trackingId={tracking.data.id}
+                rating={tracking.data.rating}
+              />
+            )}
             {listFeedback ? (
               <p className="text-sm text-emerald-600 dark:text-emerald-400" role="status">
                 {listFeedback}

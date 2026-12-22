@@ -41,6 +41,15 @@ export function formatDateTime(date: string | null | undefined): string {
   });
 }
 
+/** Localized country display name from an ISO code (falls back to the code). */
+export function countryName(code: string, tag: string): string {
+  try {
+    return new Intl.DisplayNames([tag], { type: 'region' }).of(code) ?? code;
+  } catch {
+    return code;
+  }
+}
+
 export function formatRuntime(minutes: number | null | undefined): string {
   if (!minutes) return 'N/A';
   const h = Math.floor(minutes / 60);

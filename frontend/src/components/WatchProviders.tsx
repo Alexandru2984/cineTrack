@@ -1,19 +1,10 @@
 import { useState } from 'react';
 import { Tv } from 'lucide-react';
 import { useWatchProviders } from '@/hooks/useMedia';
-import { getLogoUrl } from '@/lib/utils';
+import { countryName, getLogoUrl } from '@/lib/utils';
 import { useT } from '@/hooks/useT';
 import { useLocaleStore } from '@/store/locale';
 import type { WatchProviderEntry } from '@/types';
-
-/** Localized country display name from an ISO code (falls back to the code). */
-function countryName(code: string, tag: string): string {
-  try {
-    return new Intl.DisplayNames([tag], { type: 'region' }).of(code) ?? code;
-  } catch {
-    return code;
-  }
-}
 
 const REGIONS: [string, string][] = [
   ['RO', 'Romania'],
