@@ -726,6 +726,32 @@ impl TmdbService {
         self.send_api("search", request).await
     }
 
+    /// For an import, which knows the year and wants the title and no other.
+    pub async fn search_by_year(
+        &self,
+        title: &str,
+        media_type: &str,
+        year: Option<i32>,
+    ) -> Result<TmdbSearchResponse, AppError> {
+        let mut request = self
+            .client
+            .get(format!("{}/search/{media_type}", self.base_url))
+            .query(&[
+                ("query", title),
+                ("language", "en-US"),
+                ("include_adult", "false"),
+            ]);
+        if let Some(year) = year {
+            let name = if media_type == "tv" {
+                "first_air_date_year"
+            } else {
+                "year"
+            };
+            request = request.query(&[(name, year)]);
+        }
+        self.send_api("search", self.authed(request)).await
+    }
+
     pub async fn search_cached(
         &self,
         pool: &PgPool,
@@ -1247,9 +1273,8 @@ impl TmdbService {
             ));
         }
 
-        let mut url =
-            reqwest::Url::parse(&format!("{}/find/", self.base_url.trim_end_matches('/')))
-                .map_err(|_| AppError::TmdbError("External API URL is invalid".to_string()))?;
+        let mut url = reqwest::Url::parse(&format!("{}/find", self.base_url.trim_end_matches('/')))
+            .map_err(|_| AppError::TmdbError("External API URL is invalid".to_string()))?;
         url.path_segments_mut()
             .map_err(|_| AppError::TmdbError("External API URL is invalid".to_string()))?
             .push(external_id);

@@ -17170,6 +17170,393 @@ async fn the_wall_mixes_what_everybody_knows_and_leaves_out_the_library() {
     assert_eq!(names(&body), ["Series One", "Film Two", "Series Two"]);
 }
 
+/// Sends files to the importer and waits for the job to end.
+async fn import_files(
+    app: &impl actix_web::dev::Service<
+        actix_http::Request,
+        Response = actix_web::dev::ServiceResponse<impl actix_web::body::MessageBody>,
+        Error = actix_web::Error,
+    >,
+    token: &str,
+    files: &[(&str, Vec<u8>)],
+) -> (u16, Value) {
+    let boundary = "cinetrack-import-boundary";
+    let mut payload = Vec::new();
+    for (name, bytes) in files {
+        payload.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; \
+                 filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        payload.extend_from_slice(bytes);
+        payload.extend_from_slice(b"\r\n");
+    }
+    payload.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    let request = actix_test::TestRequest::post()
+        .uri("/api/import/file")
+        .insert_header(("Authorization", format!("Bearer {token}")))
+        .insert_header((
+            header::CONTENT_TYPE,
+            format!("multipart/form-data; boundary={boundary}"),
+        ))
+        .peer_addr(peer_addr())
+        .set_payload(payload)
+        .to_request();
+    let response = actix_test::call_service(app, request).await;
+    let status = response.status().as_u16();
+    let body: Value = actix_test::read_body_json(response).await;
+    if status != 202 {
+        return (status, body);
+    }
+    for _ in 0..100 {
+        let request = actix_test::TestRequest::get()
+            .uri(&format!(
+                "/api/import/jobs/{}",
+                body["job_id"].as_str().unwrap()
+            ))
+            .insert_header(("Authorization", format!("Bearer {token}")))
+            .peer_addr(peer_addr())
+            .to_request();
+        let job: Value = actix_test::call_and_read_body_json(app, request).await;
+        if job["status"] == "completed" || job["status"] == "failed" {
+            return (status, job);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("the import did not finish");
+}
+
+/// Titles TMDB does not have to be asked about again.
+async fn cached_media(pool: &PgPool, titles: &[(i32, &str, &str)]) {
+    for (tmdb_id, media_type, title) in titles {
+        sqlx::query(
+            "INSERT INTO media (tmdb_id, media_type, title, release_date, status,
+                                metadata_level, tmdb_cached_at)
+             VALUES ($1, $2, $3, '2010-01-01', 'Ended', 'detail', NOW())",
+        )
+        .bind(tmdb_id)
+        .bind(media_type)
+        .bind(title)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+}
+
+#[derive(Debug, PartialEq, sqlx::FromRow)]
+struct LibraryRow {
+    title: String,
+    status: String,
+    rating: Option<i16>,
+    is_favorite: bool,
+    dated: i64,
+    undated: i64,
+}
+
+async fn library_of(pool: &PgPool, user_id: &str) -> Vec<LibraryRow> {
+    sqlx::query_as(
+        "SELECT media.title, tracked.status, tracked.rating, tracked.is_favorite,
+                COUNT(history.id) FILTER (WHERE history.date_known) AS dated,
+                COUNT(history.id) FILTER (WHERE NOT history.date_known) AS undated
+         FROM user_media tracked
+         JOIN media ON media.id = tracked.media_id
+         LEFT JOIN watch_history history
+           ON history.user_id = tracked.user_id AND history.media_id = tracked.media_id
+         WHERE tracked.user_id = $1::uuid
+         GROUP BY media.title, tracked.status, tracked.rating, tracked.is_favorite
+         ORDER BY media.title",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+fn library_row(
+    title: &str,
+    status: &str,
+    rating: Option<i16>,
+    is_favorite: bool,
+    (dated, undated): (i64, i64),
+) -> LibraryRow {
+    LibraryRow {
+        title: title.to_string(),
+        status: status.to_string(),
+        rating,
+        is_favorite,
+        dated,
+        undated,
+    }
+}
+
+#[actix_web::test]
+#[ignore = "requires test DB"]
+async fn a_letterboxd_export_adds_to_the_library_and_replaces_nothing() {
+    let film =
+        |id: i32, title: &str, date: &str| json!({"id": id, "title": title, "release_date": date});
+    let (url, server) = spawn_tmdb(vec![(
+        "/search/movie",
+        json!({"page": 1, "total_pages": 1, "total_results": 5, "results": [
+            film(694001, "La La Land", "2016-11-29"),
+            film(694002, "Summer with Monika", "1953-02-09"),
+            film(694003, "Tank", "1984-03-16"),
+            film(694004, "Kept As It Is", "2000-01-01"),
+        ]}),
+    )])
+    .await;
+    let pool = setup_pool().await;
+    clean_db(&pool).await;
+    cached_media(
+        &pool,
+        &[
+            (694001, "movie", "La La Land"),
+            (694002, "movie", "Summer with Monika"),
+            (694003, "movie", "Tank"),
+            (694004, "movie", "Kept As It Is"),
+        ],
+    )
+    .await;
+    let mut config = test_config();
+    config.tmdb_base_url = url;
+    let app = actix_test::init_service(create_app_with_config(pool.clone(), config.clone())).await;
+    let (token, _, user_id) =
+        register_user(&app, "letterboxd", "letterboxd@mailbox.dev", "Pass1234").await;
+    // Rated and watched here already, and marked on another day than there.
+    sqlx::query(
+        "INSERT INTO user_media (user_id, media_id, status, rating, review)
+         SELECT $1::uuid, id, 'completed', 3, 'Mine' FROM media WHERE tmdb_id = 694004",
+    )
+    .bind(&user_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO watch_history (user_id, media_id, watched_at)
+         SELECT $1::uuid, id, '2024-01-02 21:00+00' FROM media WHERE tmdb_id = 694004",
+    )
+    .bind(&user_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let header = "Date,Name,Year,Letterboxd URI";
+    let sheets = [
+        (
+            "watched.csv",
+            format!(
+                "{header}\n2017-12-15,La La Land,2016,x\n2017-12-15,Summer with Monika,1953,x\n\
+                 2024-01-01,Kept As It Is,2000,x\n2024-01-01,Nobody Knows It,1999,x\n"
+            ),
+        ),
+        (
+            "diary.csv",
+            format!(
+                "{header},Rating,Rewatch,Tags,Watched Date\n\
+                 2023-07-16,La La Land,2016,x,4.5,,,2023-07-15\n\
+                 2024-01-02,La La Land,2016,x,4.5,Yes,,2024-01-01\n\
+                 2024-01-01,Kept As It Is,2000,x,5,,,2024-01-01\n"
+            ),
+        ),
+        (
+            "likes/films.csv",
+            format!("{header}\n2017-12-15,La La Land,2016,x\n"),
+        ),
+        (
+            "watchlist.csv",
+            format!("{header}\n2018-01-29,Tank,1984,x\n"),
+        ),
+    ];
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, text) in &sheets {
+        writer
+            .start_file(*name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(&mut writer, text.as_bytes()).unwrap();
+    }
+    let archive = writer.finish().unwrap().into_inner();
+
+    let expected = [
+        library_row("Kept As It Is", "completed", Some(3), false, (1, 0)),
+        library_row("La La Land", "completed", Some(9), true, (2, 0)),
+        library_row("Summer with Monika", "completed", None, false, (0, 1)),
+        library_row("Tank", "plan_to_watch", None, false, (0, 0)),
+    ];
+    // Twice: the same file again must change nothing.
+    for round in ["first", "second"] {
+        let (status, job) = import_files(&app, &token, &[("export.zip", archive.clone())]).await;
+        assert_eq!(
+            (status, &job["status"]),
+            (202, &json!("completed")),
+            "{job}"
+        );
+        assert_eq!(job["source"], "letterboxd");
+        assert_eq!(job["totals"]["movies"], 4);
+        assert_eq!(job["totals"]["watchlist"], 1);
+        assert_eq!(job["totals"]["unresolved"], json!(["Nobody Knows It"]));
+        assert_eq!(library_of(&pool, &user_id).await, expected, "{round}");
+    }
+    server.abort();
+
+    // Applications from before this take the first job for a TV Time one.
+    let jobs = |path: &str| {
+        actix_test::TestRequest::get()
+            .uri(path)
+            .insert_header(("Authorization", format!("Bearer {token}")))
+            .peer_addr(peer_addr())
+            .to_request()
+    };
+    let body: Value = actix_test::call_and_read_body_json(&app, jobs("/api/import/jobs")).await;
+    assert_eq!(body, json!([]));
+    let body: Value =
+        actix_test::call_and_read_body_json(&app, jobs("/api/import/jobs?all=true")).await;
+    assert_eq!(body.as_array().unwrap().len(), 2);
+
+    let (status, _) = import_files(&app, &token, &[("notes.txt", b"hello".to_vec())]).await;
+    assert_eq!(status, 400);
+    let (status, _) = import_files(&app, "nobody", &[("export.zip", archive)]).await;
+    assert_eq!(status, 401);
+}
+
+#[actix_web::test]
+#[ignore = "requires test DB"]
+async fn an_imdb_export_brings_what_was_rated_as_seen() {
+    let (url, server) = spawn_tmdb(vec![
+        (
+            "/find/tt0000001",
+            json!({"movie_results": [{"id": 695001, "title": "Rated Film"}], "tv_results": []}),
+        ),
+        (
+            "/find/tt0000002",
+            json!({"movie_results": [], "tv_results": [{"id": 695002, "name": "Rated Series"}]}),
+        ),
+        (
+            "/tv/695002/season/1",
+            json!({"id": 1, "season_number": 1, "episodes": [
+                {"id": 1, "episode_number": 1, "name": "One", "air_date": "2010-01-01"},
+                {"id": 2, "episode_number": 2, "name": "Two", "air_date": "2010-01-08"}
+            ]}),
+        ),
+    ])
+    .await;
+    let pool = setup_pool().await;
+    clean_db(&pool).await;
+    cached_media(
+        &pool,
+        &[
+            (695001, "movie", "Rated Film"),
+            (695002, "tv", "Rated Series"),
+        ],
+    )
+    .await;
+    sqlx::query(
+        "INSERT INTO seasons (media_id, season_number, episode_count)
+         SELECT id, 1, 2 FROM media WHERE tmdb_id = 695002",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut config = test_config();
+    config.tmdb_base_url = url;
+    let app = actix_test::init_service(create_app_with_config(pool.clone(), config.clone())).await;
+    let (token, _, user_id) = register_user(&app, "imdbuser", "imdb@mailbox.dev", "Pass1234").await;
+    let ratings = "Const,Your Rating,Date Rated,Title,Title Type,Year\n\
+        tt0000001,7,2020-01-01,Rated Film,Movie,2010\n\
+        tt0000002,8,2020-01-01,Rated Series,TV Series,2010\n\
+        tt0000003,9,2020-01-01,Rated Episode,TV Episode,2010\n";
+    for _ in 0..2 {
+        let files = [("ratings.csv", ratings.as_bytes().to_vec())];
+        let (_, job) = import_files(&app, &token, &files).await;
+        assert_eq!(job["status"], "completed", "{job}");
+        assert_eq!(job["totals"]["skipped"], 1);
+        assert_eq!(
+            library_of(&pool, &user_id).await,
+            [
+                library_row("Rated Film", "completed", Some(7), false, (0, 1)),
+                library_row("Rated Series", "completed", Some(8), false, (0, 2)),
+            ]
+        );
+    }
+    server.abort();
+}
+
+#[actix_web::test]
+#[ignore = "requires test DB"]
+async fn a_my_anime_list_export_lands_on_the_right_seasons() {
+    let (url, server) = spawn_tmdb(vec![(
+        "/anime-ids.json",
+        json!([
+            {"mal_id": 1, "themoviedb_id": {"tv": 696001}, "season": {"tmdb": 1}},
+            {"mal_id": 2, "themoviedb_id": {"tv": 696001}, "season": {"tmdb": 2}},
+            {"mal_id": 3, "themoviedb_id": {"movie": [696002]}},
+            {"anidb_id": 9},
+        ]),
+    )])
+    .await;
+    let pool = setup_pool().await;
+    clean_db(&pool).await;
+    cached_media(
+        &pool,
+        &[(696001, "tv", "Anime"), (696002, "movie", "Anime Film")],
+    )
+    .await;
+    sqlx::query(
+        "WITH season AS (
+             INSERT INTO seasons (media_id, season_number, episode_count)
+             SELECT media.id, number, 2 FROM media CROSS JOIN generate_series(1, 2) number
+             WHERE media.tmdb_id = 696001
+             RETURNING id
+         )
+         INSERT INTO episodes (season_id, episode_number, name, air_date)
+         SELECT season.id, number, 'Episode', '2010-01-01'
+         FROM season CROSS JOIN generate_series(1, 2) number",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut config = test_config();
+    config.anime_ids_url = format!("{url}/anime-ids.json");
+    let app = actix_test::init_service(create_app_with_config(pool.clone(), config.clone())).await;
+    let (token, _, user_id) = register_user(&app, "maluser", "mal@mailbox.dev", "Pass1234").await;
+    let anime = |id: i32, title: &str, status: &str, watched: i32, finished: &str| {
+        format!(
+            "<anime><series_animedb_id>{id}</series_animedb_id>\
+             <series_title><![CDATA[{title}]]></series_title>\
+             <series_episodes>2</series_episodes>\
+             <my_watched_episodes>{watched}</my_watched_episodes>\
+             <my_start_date>0000-00-00</my_start_date>\
+             <my_finish_date>{finished}</my_finish_date>\
+             <my_score>8</my_score><my_status>{status}</my_status></anime>"
+        )
+    };
+    let list = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" ?><myanimelist>{}{}{}{}</myanimelist>",
+        anime(1, "Anime", "Completed", 2, "2020-05-01"),
+        anime(2, "Anime 2nd Season", "Watching", 1, "0000-00-00"),
+        anime(3, "Anime Film", "Completed", 1, "2021-05-01"),
+        anime(4, "Unheard Of", "Completed", 1, "0000-00-00"),
+    );
+    let files = [("animelist.xml", list.into_bytes())];
+    let expected = [
+        library_row("Anime", "watching", Some(8), false, (1, 2)),
+        library_row("Anime Film", "completed", Some(8), false, (1, 0)),
+    ];
+    for _ in 0..2 {
+        let (_, job) = import_files(&app, &token, &files).await;
+        assert_eq!(job["status"], "completed", "{job}");
+        assert_eq!(job["totals"]["episodes_linked"], 3);
+        assert_eq!(job["totals"]["unresolved"], json!(["Unheard Of"]));
+        assert_eq!(library_of(&pool, &user_id).await, expected);
+    }
+    server.abort();
+
+    // Without the list nothing can be told apart: better no import than a guess.
+    let (_, job) = import_files(&app, &token, &files).await;
+    assert_eq!(job["status"], "failed");
+    assert_eq!(library_of(&pool, &user_id).await, expected);
+}
+
 /// Answers TMDB requests from a table of path prefixes until it is dropped.
 /// What the table does not have is a 404.
 async fn spawn_tmdb(answers: Vec<(&'static str, Value)>) -> (String, tokio::task::JoinHandle<()>) {

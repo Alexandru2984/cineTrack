@@ -50,14 +50,28 @@ pub async fn run_import(
     movies: Vec<TvTimeMovie>,
     rewatches: Vec<RewatchRow>,
 ) {
+    start_job(&pool, job_id).await;
+    let result = import_all(&pool, &tmdb, job_id, user_id, shows, movies, rewatches).await;
+    finish_job(&pool, job_id, result).await;
+}
+
+pub(crate) async fn start_job(pool: &PgPool, job_id: Uuid) {
     let _ =
         sqlx::query("UPDATE import_jobs SET status = 'running', updated_at = NOW() WHERE id = $1")
             .bind(job_id)
-            .execute(&pool)
+            .execute(pool)
             .await;
+}
 
-    let result = import_all(&pool, &tmdb, job_id, user_id, shows, movies, rewatches).await;
+pub(crate) async fn report_progress(pool: &PgPool, job_id: Uuid, totals: &ImportTotals) {
+    let _ = sqlx::query("UPDATE import_jobs SET totals = $2, updated_at = NOW() WHERE id = $1")
+        .bind(job_id)
+        .bind(serde_json::to_value(totals).unwrap_or(serde_json::Value::Null))
+        .execute(pool)
+        .await;
+}
 
+pub(crate) async fn finish_job(pool: &PgPool, job_id: Uuid, result: anyhow::Result<ImportTotals>) {
     match result {
         Ok(totals) => {
             // Logged rather than discarded. This is the write that moves a job
@@ -71,7 +85,7 @@ pub async fn run_import(
             )
             .bind(job_id)
             .bind(serde_json::to_value(&totals).unwrap_or(serde_json::Value::Null))
-            .execute(&pool)
+            .execute(pool)
             .await
             {
                 log::error!(
@@ -87,7 +101,7 @@ pub async fn run_import(
                  WHERE id = $1",
             )
             .bind(job_id)
-            .execute(&pool)
+            .execute(pool)
             .await
             {
                 log::error!(
@@ -137,12 +151,7 @@ async fn import_all(
         }
 
         if (idx + 1) % 25 == 0 {
-            let _ =
-                sqlx::query("UPDATE import_jobs SET totals = $2, updated_at = NOW() WHERE id = $1")
-                    .bind(job_id)
-                    .bind(serde_json::to_value(&totals).unwrap_or(serde_json::Value::Null))
-                    .execute(pool)
-                    .await;
+            report_progress(pool, job_id, &totals).await;
         }
     }
 

@@ -1,22 +1,27 @@
 use actix_multipart::Multipart;
 use actix_web::{web, HttpRequest, HttpResponse};
 use futures_util::{FutureExt, StreamExt};
+use serde::Deserialize;
 use sqlx::PgPool;
+use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, LazyLock};
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
+use crate::config::Config;
 use crate::dto::import::*;
 use crate::errors::AppError;
 use crate::middleware::auth::require_auth;
-use crate::services::importer;
 use crate::services::quota;
 use crate::services::tmdb::TmdbService;
+use crate::services::{import_files, importer, library_import};
 
 /// Max size accepted for any single uploaded export file.
 const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_UPLOAD_BYTES: usize = 24 * 1024 * 1024;
+/// A Letterboxd export somebody has already unpacked is six of them.
+const MAX_FILES: usize = 8;
 const MAX_TITLES: usize = 5_000;
 const MAX_EPISODE_RECORDS: usize = 100_000;
 const MAX_REWATCH_ROWS: usize = 100_000;
@@ -32,6 +37,7 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
     cfg.service(
         web::scope("/import")
             .route("/tvtime", web::post().to(start_import))
+            .route("/file", web::post().to(start_file_import))
             .route("/jobs", web::get().to(list_jobs))
             .route("/jobs/{id}", web::get().to(get_job)),
     );
@@ -274,6 +280,12 @@ fn validate_optional_text(
     Ok(())
 }
 
+fn import_slot() -> Result<OwnedSemaphorePermit, AppError> {
+    Arc::clone(&IMPORT_SLOTS).try_acquire_owned().map_err(|_| {
+        AppError::TooManyRequests("The import service is busy; try again later".to_string())
+    })
+}
+
 async fn start_import(
     pool: web::Data<PgPool>,
     tmdb: web::Data<TmdbService>,
@@ -290,9 +302,7 @@ async fn start_import(
     // was set by how many uploads arrived at once rather than by anything here.
     // The container has 512 MiB. Refusing early costs a caller one retry;
     // refusing late costs everybody the process.
-    let permit = Arc::clone(&IMPORT_SLOTS).try_acquire_owned().map_err(|_| {
-        AppError::TooManyRequests("The import service is busy; try again later".to_string())
-    })?;
+    let permit = import_slot()?;
 
     let mut shows_bytes: Option<Vec<u8>> = None;
     let mut movies_bytes: Option<Vec<u8>> = None;
@@ -381,41 +391,56 @@ async fn start_import(
     quota::ensure_tracking_capacity(tracking_count, incoming_titles)?;
     quota::ensure_history_capacity(history_count, incoming_history_events)?;
 
-    // A job left unfinished by a lost completion write would otherwise hold the
-    // reservation below for ever, and the member has no way to clear it. Doing
-    // this here means the recovery is the thing they would try anyway.
-    if let Err(error) = crate::services::importer::release_stale_jobs(pool.get_ref(), user_id).await
-    {
-        log::error!("could not release stale import jobs for user_id={user_id}: {error}");
-    }
-
-    // One non-failed import per user keeps history idempotent. The partial
-    // unique index makes this reservation atomic across concurrent requests.
-    let job_id = sqlx::query_scalar::<_, Uuid>(
-        "INSERT INTO import_jobs (user_id, status) VALUES ($1, 'pending')
-         ON CONFLICT DO NOTHING RETURNING id",
-    )
-    .bind(user_id)
-    .fetch_optional(pool.get_ref())
-    .await?
-    .ok_or_else(|| AppError::Conflict("An import already exists for this account".to_string()))?;
-
-    let pool_c = pool.get_ref().clone();
-    let tmdb_c = tmdb.get_ref().clone();
-    actix_web::rt::spawn(async move {
-        let _permit = permit;
-        let outcome = AssertUnwindSafe(importer::run_import(
-            pool_c.clone(),
-            tmdb_c,
+    let job_id = reserve_job(pool.get_ref(), user_id, "tvtime").await?;
+    run_job(
+        permit,
+        pool.get_ref().clone(),
+        job_id,
+        importer::run_import(
+            pool.get_ref().clone(),
+            tmdb.get_ref().clone(),
             job_id,
             user_id,
             shows,
             movies,
             rewatches,
-        ))
-        .catch_unwind()
-        .await;
-        if outcome.is_err() {
+        ),
+    );
+
+    crate::metrics::record_product_action(crate::metrics::ProductAction::TvTimeImportStarted);
+    Ok(HttpResponse::Accepted().json(serde_json::json!({ "job_id": job_id })))
+}
+
+async fn reserve_job(pool: &PgPool, user_id: Uuid, source: &str) -> Result<Uuid, AppError> {
+    // A job left unfinished by a lost completion write would otherwise hold the
+    // reservation below for ever, and the member has no way to clear it. Doing
+    // this here means the recovery is the thing they would try anyway.
+    if let Err(error) = importer::release_stale_jobs(pool, user_id).await {
+        log::error!("could not release stale import jobs for user_id={user_id}: {error}");
+    }
+
+    // The partial unique indexes make this atomic across concurrent requests:
+    // one running import per account, and one TV Time import that succeeded.
+    sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO import_jobs (user_id, status, source) VALUES ($1, 'pending', $2)
+         ON CONFLICT DO NOTHING RETURNING id",
+    )
+    .bind(user_id)
+    .bind(source)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| AppError::Conflict("An import already exists for this account".to_string()))
+}
+
+fn run_job(
+    permit: OwnedSemaphorePermit,
+    pool: PgPool,
+    job_id: Uuid,
+    import: impl Future<Output = ()> + 'static,
+) {
+    actix_web::rt::spawn(async move {
+        let _permit = permit;
+        if AssertUnwindSafe(import).catch_unwind().await.is_err() {
             log::error!("Import job {job_id} panicked");
             let _ = sqlx::query(
                 "UPDATE import_jobs
@@ -423,13 +448,68 @@ async fn start_import(
                  WHERE id = $1",
             )
             .bind(job_id)
-            .execute(&pool_c)
+            .execute(&pool)
             .await;
         }
     });
+}
 
-    crate::metrics::record_product_action(crate::metrics::ProductAction::TvTimeImportStarted);
-    Ok(HttpResponse::Accepted().json(serde_json::json!({ "job_id": job_id })))
+/// Letterboxd, IMDb or MyAnimeList, by what the file holds.
+async fn start_file_import(
+    pool: web::Data<PgPool>,
+    tmdb: web::Data<TmdbService>,
+    config: web::Data<Config>,
+    req: HttpRequest,
+    mut payload: Multipart,
+) -> Result<HttpResponse, AppError> {
+    let user_id = require_auth(&req).await?;
+    // Before a byte is read, for the reason given in `start_import`.
+    let permit = import_slot()?;
+
+    let mut files = Vec::new();
+    let mut total_bytes = 0_usize;
+    while let Some(item) = payload.next().await {
+        let mut field = item.map_err(|_| AppError::BadRequest("Malformed upload".to_string()))?;
+        let (field_name, name) = field
+            .content_disposition()
+            .map(|disposition| {
+                (
+                    disposition.get_name().unwrap_or_default().to_string(),
+                    disposition.get_filename().unwrap_or_default().to_string(),
+                )
+            })
+            .unwrap_or_default();
+        if field_name != "file" || files.len() == MAX_FILES {
+            return Err(AppError::BadRequest(
+                "Unexpected import file field".to_string(),
+            ));
+        }
+        let bytes = read_field(&mut field, &mut total_bytes).await?;
+        files.push(import_files::UploadedFile { name, bytes });
+    }
+    // Up to sixteen megabytes of text to go through, off the thread that
+    // answers everybody else.
+    let library = web::block(move || import_files::read(files))
+        .await
+        .map_err(|error| AppError::InternalError(error.into()))??;
+
+    let source = library.source.as_str();
+    let job_id = reserve_job(pool.get_ref(), user_id, source).await?;
+    run_job(
+        permit,
+        pool.get_ref().clone(),
+        job_id,
+        library_import::run_import(
+            pool.get_ref().clone(),
+            tmdb.get_ref().clone(),
+            config.anime_ids_url.clone(),
+            job_id,
+            user_id,
+            library,
+        ),
+    );
+    crate::metrics::record_product_action(crate::metrics::ProductAction::FileImportStarted);
+    Ok(HttpResponse::Accepted().json(serde_json::json!({ "job_id": job_id, "source": source })))
 }
 
 async fn get_job(
@@ -438,47 +518,43 @@ async fn get_job(
     path: web::Path<Uuid>,
 ) -> Result<HttpResponse, AppError> {
     let user_id = require_auth(&req).await?;
-    let job_id = path.into_inner();
-
-    let job = sqlx::query_as::<_, (Uuid, String, Option<serde_json::Value>, Option<String>, chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)>(
-        "SELECT id, status, totals, error, created_at, updated_at FROM import_jobs WHERE id = $1 AND user_id = $2",
+    let job = sqlx::query_as::<_, ImportJobResponse>(
+        "SELECT id, source, status, totals, error, created_at, updated_at
+         FROM import_jobs WHERE id = $1 AND user_id = $2",
     )
-    .bind(job_id)
+    .bind(path.into_inner())
     .bind(user_id)
     .fetch_optional(pool.get_ref())
     .await?
     .ok_or_else(|| AppError::NotFound("Import job not found".to_string()))?;
-
-    Ok(HttpResponse::Ok().json(ImportJobResponse {
-        id: job.0,
-        status: job.1,
-        totals: job.2,
-        error: job.3,
-        created_at: job.4,
-        updated_at: job.5,
-    }))
+    Ok(HttpResponse::Ok().json(job))
 }
 
-async fn list_jobs(pool: web::Data<PgPool>, req: HttpRequest) -> Result<HttpResponse, AppError> {
+#[derive(Deserialize)]
+struct JobsQuery {
+    /// Applications from before the other services take the first job here for
+    /// the TV Time one, and hide their form when it is finished.
+    #[serde(default)]
+    all: bool,
+}
+
+async fn list_jobs(
+    pool: web::Data<PgPool>,
+    req: HttpRequest,
+    query: web::Query<JobsQuery>,
+) -> Result<HttpResponse, AppError> {
     let user_id = require_auth(&req).await?;
-    let rows = sqlx::query_as::<_, (Uuid, String, Option<serde_json::Value>, Option<String>, chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)>(
-        "SELECT id, status, totals, error, created_at, updated_at FROM import_jobs WHERE user_id = $1 ORDER BY created_at DESC LIMIT 20",
+    let jobs = sqlx::query_as::<_, ImportJobResponse>(
+        "SELECT id, source, status, totals, error, created_at, updated_at
+         FROM import_jobs
+         WHERE user_id = $1 AND ($2 OR source = 'tvtime')
+         ORDER BY created_at DESC
+         LIMIT 20",
     )
     .bind(user_id)
+    .bind(query.all)
     .fetch_all(pool.get_ref())
     .await?;
-
-    let jobs: Vec<ImportJobResponse> = rows
-        .into_iter()
-        .map(|j| ImportJobResponse {
-            id: j.0,
-            status: j.1,
-            totals: j.2,
-            error: j.3,
-            created_at: j.4,
-            updated_at: j.5,
-        })
-        .collect();
     Ok(HttpResponse::Ok().json(jobs))
 }
 

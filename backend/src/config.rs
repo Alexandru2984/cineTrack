@@ -29,6 +29,8 @@ pub struct Config {
     pub tmdb_base_url: String,
     pub tmdb_image_base_url: String,
     pub tmdb_timeout_seconds: u64,
+    /// Which TMDB title a MyAnimeList id is, for imports.
+    pub anime_ids_url: String,
     pub cors_allowed_origins: Vec<String>,
     /// Concurrent database operations this process may run.
     ///
@@ -190,6 +192,15 @@ impl Config {
                 false,
             ),
             tmdb_timeout_seconds: bounded_env("TMDB_TIMEOUT_SECONDS", 10_u64, 1, 60),
+            anime_ids_url: validate_url(
+                "ANIME_IDS_URL",
+                env::var("ANIME_IDS_URL").unwrap_or_else(|_| {
+                    "https://raw.githubusercontent.com/Fribb/anime-lists/master/anime-list-mini.json"
+                        .to_string()
+                }),
+                is_production,
+                false,
+            ),
             cors_allowed_origins,
             // Twenty by default: roughly two per core on the host this runs
             // on, and well inside PostgreSQL's own limit of a hundred, which
@@ -246,6 +257,7 @@ impl Config {
             tmdb_base_url: "https://api.themoviedb.org/3".to_string(),
             tmdb_image_base_url: "https://image.tmdb.org/t/p".to_string(),
             tmdb_timeout_seconds: 10,
+            anime_ids_url: "http://127.0.0.1:9".to_string(),
             cors_allowed_origins: vec!["http://localhost:5173".to_string()],
             rate_limit_rps: 10,
             rate_limit_burst: 50,
