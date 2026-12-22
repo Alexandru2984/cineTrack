@@ -5543,6 +5543,261 @@ async fn test_wrapped_year_scoped_recap() {
     assert!(genres.contains(&"Action") && genres.contains(&"Drama"));
 }
 
+/// Insert `count` watches of one title at the same moment, the way marking a
+/// season or a whole series does.
+async fn insert_watches(pool: &PgPool, user_id: Uuid, media_id: Uuid, at: &str, count: i32) {
+    sqlx::query(
+        r#"INSERT INTO watch_history (user_id, media_id, watched_at)
+        SELECT $1, $2, $3::timestamptz FROM generate_series(1, $4)"#,
+    )
+    .bind(user_id)
+    .bind(media_id)
+    .bind(at)
+    .bind(count)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn insert_recap_title(
+    pool: &PgPool,
+    tmdb_id: i32,
+    media_type: &str,
+    title: &str,
+    language: &str,
+) -> Uuid {
+    sqlx::query_scalar::<_, Uuid>(
+        r#"INSERT INTO media (tmdb_id, media_type, title, runtime_minutes, genres, original_language)
+        VALUES ($1, $2, $3, 60, '[{"name": "Drama"}]', $4)
+        RETURNING id"#,
+    )
+    .bind(tmdb_id)
+    .bind(media_type)
+    .bind(title)
+    .bind(language)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// Filling in an old series puts every episode on today. A day nobody could
+/// have watched is left out of every figure, and the figures still agree.
+#[actix_web::test]
+#[ignore = "requires test DB"]
+async fn test_recap_leaves_out_days_that_hold_more_than_anyone_could_watch() {
+    let pool = setup_pool().await;
+    clean_db(&pool).await;
+    let app = actix_test::init_service(create_app(pool.clone())).await;
+    let (token, _, user_id) =
+        register_user(&app, "recapper", "recapper@mailbox.dev", "Pass1234").await;
+    let user_id = Uuid::parse_str(&user_id).unwrap();
+
+    let show = insert_recap_title(&pool, 883001, "tv", "Watched Show", "ja").await;
+    let old = insert_recap_title(&pool, 883002, "tv", "Filled In Show", "en").await;
+    let film = insert_recap_title(&pool, 883003, "movie", "Watched Film", "en").await;
+
+    // Seventeen hours on one day, then sixteen, which is still allowed.
+    insert_watches(&pool, user_id, old, "2023-02-01T12:00:00Z", 17).await;
+    insert_watches(&pool, user_id, show, "2023-05-06T20:00:00Z", 16).await;
+    insert_watches(&pool, user_id, film, "2023-05-07T20:00:00Z", 1).await;
+    for media in [show, old] {
+        sqlx::query(
+            r#"INSERT INTO user_media (user_id, media_id, status, completed_at)
+            VALUES ($1, $2, 'completed', '2023-05-06')"#,
+        )
+        .bind(user_id)
+        .bind(media)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let req = actix_test::TestRequest::get()
+        .uri("/api/stats/me/wrapped?year=2023")
+        .insert_header(("Authorization", format!("Bearer {token}")))
+        .peer_addr(peer_addr())
+        .to_request();
+    let resp = actix_test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+    let body: Value = actix_test::read_body_json(resp).await;
+
+    assert_eq!(body["backfilled_watches"], 17);
+    assert_eq!(body["total_watches"], 17);
+    assert_eq!(body["total_hours"], 17.0);
+    assert_eq!(body["distinct_titles"], 2);
+    let monthly: i64 = body["monthly"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|month| month["count"].as_i64().unwrap())
+        .sum();
+    assert_eq!(monthly, 17);
+    assert_eq!(body["top_shows"].as_array().unwrap().len(), 2);
+    assert_eq!(body["top_shows"][0]["title"], "Watched Show");
+
+    assert_eq!(body["busiest_day"]["date"], "2023-05-06");
+    assert_eq!(body["busiest_day"]["count"], 16);
+    assert_eq!(body["busiest_day"]["hours"], 16.0);
+    assert_eq!(body["peak_weekday"], 6); // a Saturday
+    assert_eq!(body["peak_hour"], 20);
+    // The filled-in series was completed that year too, but not watched.
+    assert_eq!(body["shows_completed"], 1);
+    assert_eq!(body["language_count"], 2);
+    assert_eq!(body["longest_streak"], 2);
+}
+
+/// The link is off until asked for, says no name until asked to, and stops
+/// answering, in every form, once switched off.
+#[actix_web::test]
+#[ignore = "requires test DB"]
+async fn test_recap_link_shows_only_what_its_owner_switched_on() {
+    let pool = setup_pool().await;
+    clean_db(&pool).await;
+    let app = actix_test::init_service(create_app(pool.clone())).await;
+    let (token, _, user_id) = register_user(&app, "sharer", "sharer@mailbox.dev", "Pass1234").await;
+    let user_id = Uuid::parse_str(&user_id).unwrap();
+    let (other_token, _, _) =
+        register_user(&app, "bystander", "bystander@mailbox.dev", "Pass1234").await;
+    let film = insert_recap_title(&pool, 884001, "movie", "Shared Film", "en").await;
+    let old = insert_recap_title(&pool, 884002, "tv", "Filled In Show", "en").await;
+    insert_watches(&pool, user_id, film, "2023-05-07T20:00:00Z", 1).await;
+    insert_watches(&pool, user_id, old, "2023-02-01T12:00:00Z", 30).await;
+
+    macro_rules! send {
+        ($method:ident, $uri:expr, $token:expr) => {{
+            let req = actix_test::TestRequest::$method()
+                .uri($uri)
+                .insert_header(("Authorization", format!("Bearer {}", $token)))
+                .peer_addr(peer_addr())
+                .to_request();
+            actix_test::call_service(&app, req).await
+        }};
+    }
+    macro_rules! visit {
+        ($uri:expr) => {{
+            let req = actix_test::TestRequest::get()
+                .uri($uri)
+                .peer_addr(peer_addr())
+                .to_request();
+            actix_test::call_service(&app, req).await
+        }};
+    }
+    macro_rules! share {
+        ($body:expr) => {{
+            let req = actix_test::TestRequest::put()
+                .uri("/api/stats/me/wrapped/share")
+                .insert_header(("Authorization", format!("Bearer {token}")))
+                .peer_addr(peer_addr())
+                .set_json($body)
+                .to_request();
+            actix_test::call_service(&app, req).await
+        }};
+    }
+    const SHARE: &str = "/api/stats/me/wrapped/share?year=2023";
+
+    let resp = send!(get, SHARE, token);
+    assert_eq!(resp.status(), 200);
+    let body: Value = actix_test::read_body_json(resp).await;
+    assert!(body.is_null(), "nothing is shared until asked for");
+
+    assert_eq!(share!(json!({"year": 1700})).status(), 400);
+    assert_eq!(
+        share!(json!({"year": 2023, "utc_offset_minutes": 5000})).status(),
+        400
+    );
+
+    let resp = share!(json!({"year": 2023, "utc_offset_minutes": 120, "locale": "ro"}));
+    assert_eq!(resp.status(), 200);
+    let created: Value = actix_test::read_body_json(resp).await;
+    let id = created["id"].as_str().unwrap().to_string();
+    assert_eq!(created["show_username"], false);
+
+    let public = format!("/api/recaps/{id}");
+    let resp = visit!(&public);
+    assert_eq!(resp.status(), 200);
+    assert_eq!(resp.headers().get("Cache-Control").unwrap(), "no-store");
+    let body: Value = actix_test::read_body_json(resp).await;
+    assert!(body["username"].is_null());
+    assert_eq!(body["recap"]["total_watches"], 1);
+    assert_eq!(body["recap"]["backfilled_watches"], 0);
+    assert!(!body.to_string().contains("sharer"));
+    assert!(!body.to_string().contains(&user_id.to_string()));
+
+    // Asking for the name keeps the address that was already sent.
+    let resp = share!(json!({"year": 2023, "show_username": true}));
+    let changed: Value = actix_test::read_body_json(resp).await;
+    assert_eq!(changed["id"], created["id"]);
+    let body: Value = actix_test::read_body_json(visit!(&public)).await;
+    assert_eq!(body["username"], "sharer");
+
+    let preview = format!("{public}/preview.png");
+    let resp = visit!(&preview);
+    assert_eq!(resp.status(), 200);
+    assert_eq!(resp.headers().get("Content-Type").unwrap(), "image/png");
+    let png = actix_test::read_body(resp).await;
+    assert!(png.starts_with(b"\x89PNG"));
+
+    // Somebody else switching off their own link leaves this one alone.
+    assert_eq!(send!(delete, SHARE, other_token).status(), 204);
+    assert_eq!(visit!(&public).status(), 200);
+
+    assert_eq!(send!(delete, SHARE, token).status(), 204);
+    assert_eq!(visit!(&public).status(), 404);
+    assert_eq!(visit!(&preview).status(), 404);
+
+    // Switched on again, it is a new address: the old one stays dead.
+    let resp = share!(json!({"year": 2023}));
+    let again: Value = actix_test::read_body_json(resp).await;
+    assert_ne!(again["id"], created["id"]);
+    assert_eq!(visit!(&public).status(), 404);
+}
+
+#[actix_web::test]
+#[ignore = "requires test DB"]
+async fn test_recap_card_is_the_members_own_picture() {
+    let pool = setup_pool().await;
+    clean_db(&pool).await;
+    let app = actix_test::init_service(create_app(pool.clone())).await;
+    let (token, _, user_id) = register_user(&app, "carder", "carder@mailbox.dev", "Pass1234").await;
+    let film = insert_recap_title(&pool, 885001, "movie", "Card Film", "en").await;
+    insert_watches(
+        &pool,
+        Uuid::parse_str(&user_id).unwrap(),
+        film,
+        "2023-05-07T20:00:00Z",
+        1,
+    )
+    .await;
+
+    let card = |year: i32| {
+        actix_test::TestRequest::get()
+            .uri(&format!(
+                "/api/stats/me/wrapped/card.png?year={year}&lang=ro"
+            ))
+            .peer_addr(peer_addr())
+    };
+    let resp = actix_test::call_service(&app, card(2023).to_request()).await;
+    assert_eq!(resp.status(), 401);
+
+    let signed_in = ("Authorization", format!("Bearer {token}"));
+    let resp = actix_test::call_service(
+        &app,
+        card(2023).insert_header(signed_in.clone()).to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), 200);
+    assert_eq!(resp.headers().get("Content-Type").unwrap(), "image/png");
+    assert_eq!(
+        resp.headers().get("Cache-Control").unwrap(),
+        "private, no-store"
+    );
+
+    // Nothing watched, nothing to draw.
+    let resp =
+        actix_test::call_service(&app, card(2022).insert_header(signed_in).to_request()).await;
+    assert_eq!(resp.status(), 404);
+}
+
 #[actix_web::test]
 #[ignore = "requires test DB"]
 async fn test_stats_count_events_rewatches_and_completed_show_gaps() {
@@ -11475,6 +11730,7 @@ async fn test_account_export_requires_password_and_excludes_credentials() {
     // the tables holding it against the tables this handler reads.
     assert!(body["badges"].is_array());
     assert!(body["discovery_dismissals"].is_array());
+    assert!(body["recap_shares"].is_array());
     assert_eq!(
         body["security_activity"][0]["event_type"],
         "account_registered"
@@ -14742,6 +14998,7 @@ async fn test_rate_limited_wiring_resolves_every_route_class() {
         "/unfurl/media/550",
         "/unfurl/list/00000000-0000-4000-8000-000000000000",
         "/unfurl/profile/nobody",
+        "/unfurl/recap/00000000-0000-4000-8000-000000000000",
     ] {
         for method in ["GET", "HEAD"] {
             let builder = if method == "GET" {
@@ -15657,6 +15914,65 @@ async fn a_shared_title_unfurls_with_its_poster() {
             "{uri}: {body}"
         );
     }
+}
+
+#[actix_web::test]
+#[ignore = "requires test DB"]
+async fn a_shared_recap_unfurls_with_its_card_until_it_is_switched_off() {
+    let pool = setup_pool().await;
+    clean_db(&pool).await;
+    let app = actix_test::init_service(build_rate_limited_app(pool.clone())).await;
+    let user_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO users (username, email) VALUES ('unfurled', 'unfurled@mailbox.dev') RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let film = insert_recap_title(&pool, 886001, "movie", "Unfurled Film", "en").await;
+    insert_watches(&pool, user_id, film, "2023-05-07T20:00:00Z", 1).await;
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO recap_shares (user_id, year, locale) VALUES ($1, 2023, 'ro') RETURNING id",
+    )
+    .bind(user_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    macro_rules! card {
+        () => {{
+            let response = actix_test::call_service(
+                &app,
+                actix_test::TestRequest::get()
+                    .uri(&format!("/unfurl/recap/{id}"))
+                    .peer_addr(peer_addr())
+                    .to_request(),
+            )
+            .await;
+            assert_eq!(response.status(), 200);
+            // A link somebody sent to friends is not for a search index.
+            assert_eq!(response.headers().get("X-Robots-Tag").unwrap(), "noindex");
+            String::from_utf8(actix_test::read_body(response).await.to_vec()).unwrap()
+        }};
+    }
+
+    let shared = card!();
+    assert!(
+        shared.contains("Anul meu 2023 în filme și seriale"),
+        "{shared}"
+    );
+    assert!(shared.contains(&format!(
+        r#"content="https://vazute.com/api/recaps/{id}/preview.png""#
+    )));
+    assert!(!shared.contains("unfurled"), "the name was not asked for");
+
+    sqlx::query("DELETE FROM recap_shares WHERE id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let gone = card!();
+    assert!(!gone.contains("2023"), "{gone}");
+    assert!(!gone.contains("preview.png"));
 }
 
 #[actix_web::test]

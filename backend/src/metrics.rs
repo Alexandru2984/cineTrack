@@ -138,19 +138,25 @@ pub(crate) enum ProductAction {
     AnnualRecapViewed,
     AvatarRemoved,
     AvatarUploaded,
+    RecapCardDownloaded,
+    RecapLinkCreated,
     ReleaseAlertsDisabled,
     ReleaseAlertsEnabled,
+    SharedRecapViewed,
     TvTimeImportStarted,
     WatchProvidersViewed,
 }
 
-const PRODUCT_ACTIONS: [ProductAction; 8] = [
+const PRODUCT_ACTIONS: [ProductAction; 11] = [
     ProductAction::AccountDataExported,
     ProductAction::AnnualRecapViewed,
     ProductAction::AvatarRemoved,
     ProductAction::AvatarUploaded,
+    ProductAction::RecapCardDownloaded,
+    ProductAction::RecapLinkCreated,
     ProductAction::ReleaseAlertsDisabled,
     ProductAction::ReleaseAlertsEnabled,
+    ProductAction::SharedRecapViewed,
     ProductAction::TvTimeImportStarted,
     ProductAction::WatchProvidersViewed,
 ];
@@ -183,8 +189,11 @@ impl ProductAction {
             Self::AnnualRecapViewed => "annual_recap_viewed",
             Self::AvatarRemoved => "avatar_removed",
             Self::AvatarUploaded => "avatar_uploaded",
+            Self::RecapCardDownloaded => "recap_card_downloaded",
+            Self::RecapLinkCreated => "recap_link_created",
             Self::ReleaseAlertsDisabled => "release_alerts_disabled",
             Self::ReleaseAlertsEnabled => "release_alerts_enabled",
+            Self::SharedRecapViewed => "shared_recap_viewed",
             Self::TvTimeImportStarted => "tv_time_import_started",
             Self::WatchProvidersViewed => "watch_providers_viewed",
         }

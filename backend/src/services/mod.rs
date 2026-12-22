@@ -20,6 +20,8 @@ pub mod notifications;
 pub mod password_breach;
 pub mod push;
 pub mod quota;
+pub mod recap;
+pub mod recap_card;
 pub mod release_schedule;
 pub mod retention;
 pub mod revocation;

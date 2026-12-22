@@ -64,6 +64,8 @@ pub struct AccountDataExport {
     pub badges: Vec<Value>,
     /// Titles the member asked discovery to stop suggesting.
     pub discovery_dismissals: Vec<Value>,
+    /// Public recap links that are switched on.
+    pub recap_shares: Vec<Value>,
 }
 
 #[cfg(test)]

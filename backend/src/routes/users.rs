@@ -859,6 +859,22 @@ async fn export_account_data(
     .fetch_all(&mut *tx)
     .await?;
 
+    // What the member currently has public, and under which address.
+    let recap_shares = sqlx::query_scalar::<_, serde_json::Value>(
+        r#"SELECT jsonb_build_object(
+            'id', id,
+            'year', year,
+            'show_username', show_username,
+            'created_at', created_at
+        )
+        FROM recap_shares
+        WHERE user_id = $1
+        ORDER BY year"#,
+    )
+    .bind(user_id)
+    .fetch_all(&mut *tx)
+    .await?;
+
     tx.commit().await?;
 
     let client = crate::routes::auth::client_info(&req);
@@ -908,6 +924,7 @@ async fn export_account_data(
             reports_submitted,
             badges,
             discovery_dismissals,
+            recap_shares,
         }))
 }
 

@@ -42,6 +42,9 @@ prometheus = { version = "0.14", default-features = false }
 aws-sdk-s3 = { version = "=1.163.0", default-features = false, features = ["behavior-version-latest", "default-https-client", "http-1x", "rt-tokio"] }
 aws-smithy-types = "=1.9.5"
 csv = "1.4"
+# Draws the yearly recap's share images. No system fonts and no file access: the
+# two fonts are compiled in and posters are handed over as bytes.
+resvg = { version = "0.51", default-features = false, features = ["fontdb", "raster-images"] }
 
 [dev-dependencies]
 actix-http = "3"
@@ -54,3 +57,15 @@ criterion = { version = "0.8", features = ["async_tokio"] }
 [[bench]]
 name = "hot_paths"
 harness = false
+
+# Unoptimised, one recap card takes the tests over ten seconds to draw.
+[profile.dev.package]
+tiny-skia = { opt-level = 3 }
+tiny-skia-path = { opt-level = 3 }
+resvg = { opt-level = 3 }
+zune-jpeg = { opt-level = 3 }
+png = { opt-level = 3 }
+fdeflate = { opt-level = 3 }
+miniz_oxide = { opt-level = 3 }
+simd-adler32 = { opt-level = 3 }
+crc32fast = { opt-level = 3 }

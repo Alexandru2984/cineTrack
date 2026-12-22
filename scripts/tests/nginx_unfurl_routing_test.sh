@@ -136,7 +136,8 @@ STUBS_PID=$!
 } > "$WORK_DIR/nginx.conf"
 
 for required in 'location ~ "\^/lists/' 'location ~ "\^/media/' \
-                'location ~ "\^/profile/' 'location \^~ /unfurl/' \
+                'location ~ "\^/profile/' 'location ~ "\^/recap/' \
+                'location \^~ /unfurl/' \
                 'location ~ "\^/(ro|en)/"' 'location = /sitemap.xml' \
                 'location \^~ /sitemaps/'; do
   if ! grep -q "$required" "$WORK_DIR/nginx.conf"; then
@@ -189,6 +190,7 @@ expect() { # description user-agent path expected-answer
 expect "a film"    "Discordbot/2.0"          "/media/550"       "backend /unfurl/media/550"
 expect "a profile" "facebookexternalhit/1.1" "/profile/micutu"  "backend /unfurl/profile/micutu"
 expect "a list"    "WhatsApp/2.23"           "/lists/$LIST_ID"  "backend /unfurl/list/$LIST_ID"
+expect "a recap"   "WhatsApp/2.23"           "/recap/$LIST_ID"  "backend /unfurl/recap/$LIST_ID"
 expect "a film with its type" "Twitterbot/1.0" "/media/550?type=movie" \
   "backend /unfurl/media/550?type=movie"
 
@@ -197,11 +199,12 @@ expect "a film with its type" "Twitterbot/1.0" "/media/550?type=movie" \
 expect "a browser"   "$BROWSER"      "/media/550"      "frontend /media/550"
 expect "a browser"   "$BROWSER"      "/profile/micutu" "frontend /profile/micutu"
 expect "a browser"   "$BROWSER"      "/lists/$LIST_ID" "frontend /lists/$LIST_ID"
+expect "a browser"   "$BROWSER"      "/recap/$LIST_ID" "frontend /recap/$LIST_ID"
 # Search engines index the application, not the card: the card is a summary and
 # would be thin, duplicate content under the same canonical.
 expect "a search engine" "Googlebot/2.1" "/media/550"  "frontend /media/550"
 
-# Only the three shapes worth previewing are diverted.
+# Only the four shapes worth previewing are diverted.
 expect "a sub-page"     "Discordbot/2.0" "/media/550/cast" "frontend /media/550/cast"
 expect "a non-numeric"  "Discordbot/2.0" "/media/abc"      "frontend /media/abc"
 expect "a short id"     "Discordbot/2.0" "/lists/abc"      "frontend /lists/abc"
@@ -228,7 +231,7 @@ expect "a bare prefix"  "$BROWSER"        "/ro"             "frontend /ro"
 # routes were registered for GET only at first, so `HEAD /media/550` answered a
 # crawler 404 while answering a browser 200 — on the same URL — and a previewer
 # that checks first would give up there.
-for path in "/media/550" "/profile/micutu" "/lists/$LIST_ID"; do
+for path in "/media/550" "/profile/micutu" "/lists/$LIST_ID" "/recap/$LIST_ID"; do
   head_code="$(curl --silent --max-time 5 --head --output /dev/null \
     --write-out '%{http_code}' --user-agent "Discordbot/2.0" \
     "http://127.0.0.1:$EDGE_PORT$path")"

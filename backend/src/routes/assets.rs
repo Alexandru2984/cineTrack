@@ -706,8 +706,6 @@ async fn serve_cached_poster(
     .await
 }
 
-/// Write-through cache for TMDB poster/backdrop images: serve from R2 if present,
-/// otherwise fetch the image from TMDB, store it under `posters/`, and serve it.
 async fn serve_poster(
     req: HttpRequest,
     storage: web::Data<Option<StorageService>>,
@@ -716,11 +714,30 @@ async fn serve_poster(
     path: web::Path<(String, String)>,
 ) -> Result<HttpResponse, AppError> {
     let (size, file) = path.into_inner();
-    let spec = format!("{size}/{file}");
-    if !valid_poster_spec(&spec) {
+    let (bytes, content_type) = cached_poster(
+        &req,
+        storage.get_ref(),
+        &config,
+        &tmdb,
+        &format!("{size}/{file}"),
+    )
+    .await?;
+    Ok(serve_image(bytes, content_type))
+}
+
+/// Write-through cache for TMDB poster/backdrop images: read from R2 if present,
+/// otherwise fetch the image from TMDB and store it under `posters/`.
+pub(crate) async fn cached_poster(
+    req: &HttpRequest,
+    storage: &Option<StorageService>,
+    config: &Config,
+    tmdb: &TmdbService,
+    spec: &str,
+) -> Result<(Vec<u8>, &'static str), AppError> {
+    if !valid_poster_spec(spec) {
         return Err(AppError::NotFound("Image not found".to_string()));
     }
-    let store = storage_or_503(storage.get_ref())?;
+    let store = storage_or_503(storage)?;
     let key = format!("posters/{spec}");
     let budget = &*POSTER_MISSES;
 
@@ -740,12 +757,12 @@ async fn serve_poster(
             .filter(|info| dimensions_within(*info, MAX_POSTER_DIMENSION, MAX_POSTER_PIXELS))
             .ok_or_else(|| AppError::NotFound("Image not found".to_string()))?;
         crate::metrics::record_tmdb_cache("poster", "hit");
-        return Ok(serve_image(bytes, info.content_type));
+        return Ok((bytes, info.content_type));
     }
 
     // Only a miss is counted, and only here, after the cache: what is stored
     // keeps serving however much of the budget is gone.
-    let address = crate::middleware::rate_limit::client_ip(&req)
+    let address = crate::middleware::rate_limit::client_ip(req)
         .map(|ip| ip.to_string())
         .unwrap_or_default();
     if !budget.try_spend(&address, chrono::Utc::now().date_naive()) {
@@ -756,7 +773,7 @@ async fn serve_poster(
     }
 
     let fetched = tmdb
-        .fetch_image(&config.tmdb_image_base_url, &spec, MAX_POSTER_BYTES)
+        .fetch_image(&config.tmdb_image_base_url, spec, MAX_POSTER_BYTES)
         .await;
     let bytes = match fetched {
         Ok(bytes) => bytes,
@@ -779,7 +796,7 @@ async fn serve_poster(
     if let Err(e) = store.put(&key, &bytes, info.content_type).await {
         log::warn!("poster cache put {key} failed: {e:#}");
     }
-    Ok(serve_image(bytes, info.content_type))
+    Ok((bytes, info.content_type))
 }
 
 fn serve_image(bytes: Vec<u8>, content_type: &str) -> HttpResponse {
@@ -844,14 +861,12 @@ mod tests {
         // The order is the guarantee: a cached image is served before the
         // budget is consulted, so a spent budget never hides a stored poster,
         // and a remembered 404 is answered before the R2 read.
-        let body = flattened("serve_poster");
+        let body = flattened("cached_poster");
         let known = body
             .find("budget.known_missing(")
             .expect("negative cache check");
         let read = body.find(".get(&key, MAX_POSTER_BYTES)").expect("R2 read");
-        let hit = body
-            .find("return Ok(serve_image(")
-            .expect("cache hit return");
+        let hit = body.find("return Ok((bytes,").expect("cache hit return");
         let spend = body.find("budget.try_spend(").expect("budget check");
         let fetch = body.find("tmdb .fetch_image(").expect("TMDB fetch");
         assert!(known < read, "a remembered 404 skips the R2 read");

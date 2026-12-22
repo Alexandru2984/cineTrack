@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize)]
 pub struct UserStats {
@@ -45,7 +45,25 @@ pub struct WrappedMonth {
     pub count: i64,
 }
 
+/// The day with the most watched on it.
+#[derive(Debug, Serialize)]
+pub struct WrappedDay {
+    pub date: String,
+    pub count: i64,
+    pub hours: f64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct WrappedLanguage {
+    /// ISO 639-1, as TMDB gives it; clients name it in their own language.
+    pub code: String,
+    pub count: i64,
+}
+
 /// A year-scoped "Wrapped" recap built from the user's watch history events.
+///
+/// Days that hold more than anybody could watch are left out of every figure
+/// here; see `services::recap`.
 #[derive(Debug, Serialize)]
 pub struct WrappedStats {
     pub year: i32,
@@ -60,4 +78,40 @@ pub struct WrappedStats {
     pub top_genres: Vec<GenreDistribution>,
     pub top_shows: Vec<WrappedTitle>,
     pub monthly: Vec<WrappedMonth>,
+    pub busiest_day: Option<WrappedDay>,
+    /// ISO weekday, 1 (Monday) to 7, and hour of the day, 0-23. Absent until
+    /// there is enough history for a habit to show.
+    pub peak_weekday: Option<i32>,
+    pub peak_hour: Option<i32>,
+    pub shows_completed: i64,
+    pub language_count: i64,
+    pub languages: Vec<WrappedLanguage>,
+    /// Events left out because they were added as past history.
+    pub backfilled_watches: i64,
+}
+
+/// The public link to one recap, as its owner sees it.
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct RecapShare {
+    pub id: uuid::Uuid,
+    pub year: i32,
+    pub show_username: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RecapShareRequest {
+    pub year: i32,
+    #[serde(default)]
+    pub show_username: bool,
+    #[serde(default)]
+    pub utc_offset_minutes: i32,
+    #[serde(default)]
+    pub locale: Option<String>,
+}
+
+/// What anybody holding the link sees.
+#[derive(Debug, Serialize)]
+pub struct SharedRecap {
+    pub username: Option<String>,
+    pub recap: WrappedStats,
 }
