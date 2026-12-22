@@ -3,8 +3,10 @@ import * as DocumentPicker from 'expo-document-picker';
 import { apiFormDataRequest, apiRequest } from '@/lib/api';
 import { ApiError } from '@/lib/http';
 import {
-  listTVTimeImportJobs,
+  listImportJobs,
+  pickImportFiles,
   pickTVTimeImportFile,
+  startFileImport,
   startTVTimeImport,
   validateTVTimeImportFiles,
 } from '@/lib/import';
@@ -22,7 +24,7 @@ const mockPicker = jest.mocked(DocumentPicker.getDocumentAsync);
 const mockMultipartRequest = jest.mocked(apiFormDataRequest);
 const mockApiRequest = jest.mocked(apiRequest);
 
-describe('TV Time mobile import', () => {
+describe('mobile import', () => {
   beforeEach(() => {
     jest.clearAllMocks();
   });
@@ -133,6 +135,65 @@ describe('TV Time mobile import', () => {
     );
   });
 
+  it('sends any files of another service, and leaves telling them apart to the server', async () => {
+    const asset = (name: string, size: number) => ({
+      uri: `file:///cache/${name}`,
+      name,
+      size,
+      mimeType: undefined,
+      lastModified: 0,
+    });
+    mockPicker
+      .mockResolvedValueOnce({
+        canceled: false,
+        assets: [asset('ratings.csv', 10), asset('watchlist.csv', 20)],
+      })
+      .mockResolvedValueOnce({ canceled: true, assets: null })
+      .mockResolvedValueOnce({
+        canceled: false,
+        assets: [asset('export.zip', 16 * 1024 * 1024 + 1)],
+      });
+
+    const files = await pickImportFiles();
+    expect(files?.map((file) => file.name)).toEqual(['ratings.csv', 'watchlist.csv']);
+    await expect(pickImportFiles()).resolves.toBeNull();
+    await expect(pickImportFiles()).rejects.toBeInstanceOf(ApiError);
+
+    mockMultipartRequest.mockResolvedValueOnce({
+      job_id: '7d7acbc0-a064-4cb0-a3ea-6c41caa62bc3',
+      source: 'imdb',
+    });
+    await startFileImport(files!);
+    expect(mockMultipartRequest).toHaveBeenCalledWith('/import/file', expect.any(FormData));
+  });
+
+  it('reads the jobs of every service, and those from before there were others', async () => {
+    const job = {
+      id: '7d7acbc0-a064-4cb0-a3ea-6c41caa62bc3',
+      status: 'completed',
+      totals: {
+        shows: 1,
+        movies: 2,
+        episodes_linked: 3,
+        episodes_date_only: 0,
+        rewatches: 0,
+        unresolved: [],
+      },
+      error: null,
+      created_at: '2026-07-25T00:00:00Z',
+      updated_at: '2026-07-25T00:00:00Z',
+    };
+    mockApiRequest.mockResolvedValueOnce([
+      { ...job, source: 'letterboxd', totals: { ...job.totals, watchlist: 4, ratings: 5 } },
+      job,
+    ]);
+
+    const jobs = await listImportJobs();
+    expect(mockApiRequest).toHaveBeenCalledWith('/import/jobs?all=true');
+    expect(jobs.map((item) => item.source)).toEqual(['letterboxd', 'tvtime']);
+    expect(jobs[0].totals?.watchlist).toBe(4);
+  });
+
   it('rejects malformed job payloads from the server', async () => {
     mockApiRequest.mockResolvedValueOnce([
       {
@@ -145,6 +206,6 @@ describe('TV Time mobile import', () => {
       },
     ]);
 
-    await expect(listTVTimeImportJobs()).rejects.toThrow();
+    await expect(listImportJobs()).rejects.toThrow();
   });
 });

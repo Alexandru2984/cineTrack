@@ -1273,8 +1273,8 @@ export default function SettingsScreen() {
             </View>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={t('importTvtime.title')}
-              onPress={() => router.push('/import-tvtime')}
+              accessibilityLabel={t('imports.title')}
+              onPress={() => router.push('/import')}
               style={({ pressed }) => [
                 styles.linkRow,
                 { borderColor: theme.border, opacity: pressed ? 0.72 : 1 },
@@ -1283,7 +1283,7 @@ export default function SettingsScreen() {
               <View style={styles.linkCopy}>
                 <UploadCloud color={theme.primary} size={18} />
                 <View style={styles.headingCopy}>
-                  <AppText variant="label">{t('importTvtime.title')}</AppText>
+                  <AppText variant="label">{t('imports.title')}</AppText>
                   <AppText variant="caption" muted>
                     {t('settings.importHint')}
                   </AppText>
