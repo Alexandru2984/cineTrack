@@ -35,13 +35,13 @@ function pick(id: number, extra: Partial<TonightPick> = {}): TonightPick {
 let tonight: TonightResponse;
 let providers: Record<string, unknown>;
 
-function show() {
+function show(startWith?: string) {
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
       <MemoryRouter>
-        <Tonight />
+        <Tonight startWith={startWith} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -67,6 +67,7 @@ beforeEach(() => {
       { key: '35', name: 'Comedy', count: 1 },
     ],
     has_services: true,
+    friends: [],
   };
   providers = { region: 'RO', link: null, stream: [], rent: [], buy: [] };
   mocks.get.mockImplementation(async (url: string) => ({
@@ -195,7 +196,7 @@ describe('Tonight', () => {
   });
 
   it('tells an empty list from filters that match nothing', async () => {
-    tonight = { picks: [], genres: [], has_services: true };
+    tonight = { picks: [], genres: [], has_services: true, friends: [] };
     show();
     await open();
     expect(await screen.findByText(/Nothing to pick from yet/)).toBeInTheDocument();
@@ -239,5 +240,49 @@ describe('Tonight', () => {
       'href',
       '/settings#services',
     );
+  });
+
+  it('looks for something for two, and goes back to one', async () => {
+    tonight.friends = ['ana', 'mihai'];
+    show();
+    await open();
+    await userEvent.click(await screen.findByRole('button', { name: /A film/ }));
+    tonight = {
+      ...tonight,
+      picks: [
+        pick(6, { reason: { kind: 'on_both' } }),
+        pick(7, {
+          media_type: 'tv',
+          reason: { kind: 'on_both' },
+          next_episode: { season_number: 2, episode_number: 3, last_watched_at: '2026-01-01T00:00:00Z' },
+        }),
+        pick(8, { reason: { kind: 'new_to_friend' } }),
+      ],
+    };
+    await userEvent.click(screen.getByRole('button', { name: 'With @ana' }));
+
+    expect(await screen.findByText('On both your lists')).toBeInTheDocument();
+    expect(screen.getByText('You are both at this episode')).toBeInTheDocument();
+    expect(screen.getByText('On your list, new to @ana')).toBeInTheDocument();
+    // What narrowed the member's own list says nothing about the two of them.
+    expect(requests().at(-1)).toMatchObject({ with: 'ana', media_type: undefined });
+
+    tonight.picks = [];
+    await userEvent.click(screen.getByRole('button', { name: 'With @mihai' }));
+    expect(await screen.findByText(/Nothing the two of you could start/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Just me' }));
+    expect(screen.queryByText(/What is only on theirs/)).not.toBeInTheDocument();
+  });
+
+  it('opens by itself for who comes from a friend, also when that is over', async () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    mocks.get.mockRejectedValueOnce(new Error('gone'));
+    show('ana');
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(requests()[0].with).toBe('ana');
+    expect(scrolled).toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Just me' }));
+    expect(await screen.findByText('Title 1')).toBeInTheDocument();
   });
 });

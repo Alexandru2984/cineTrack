@@ -90,7 +90,7 @@ describe('Dashboard discovery', () => {
   });
 
   it('renders personalized and popular local shelves', () => {
-    render(<Dashboard />);
+    render(<MemoryRouter><Dashboard /></MemoryRouter>);
 
     expect(screen.getByRole('heading', { name: 'For You' })).toBeVisible();
     expect(screen.getByText('Drama · Thriller')).toBeVisible();
@@ -123,7 +123,7 @@ describe('Dashboard discovery', () => {
       refetch: mocks.refetchDiscovery,
     });
 
-    render(<Dashboard />);
+    render(<MemoryRouter><Dashboard /></MemoryRouter>);
 
     expect(
       screen.getByRole('heading', { name: 'Because you watched Inception' }),
@@ -140,7 +140,7 @@ describe('Dashboard discovery', () => {
       isFetching: false,
       refetch: mocks.refetchDiscovery,
     });
-    const { rerender } = render(<Dashboard />);
+    const { rerender } = render(<MemoryRouter><Dashboard /></MemoryRouter>);
 
     await user.click(screen.getByRole('button', { name: 'Retry recommendations' }));
     expect(mocks.refetchDiscovery).toHaveBeenCalledOnce();
@@ -158,7 +158,7 @@ describe('Dashboard discovery', () => {
       isFetching: false,
       refetch: mocks.refetchDiscovery,
     });
-    rerender(<Dashboard />);
+    rerender(<MemoryRouter><Dashboard /></MemoryRouter>);
 
     expect(screen.getByRole('heading', { name: 'Recommended' })).toBeVisible();
     expect(screen.getByText('No recommendations yet')).toBeVisible();

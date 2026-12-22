@@ -67,14 +67,14 @@ export function useDiscovery() {
 
 /** Under `discovery`, because everything that changes a member's library or
  *  history already invalidates that key, and this answers from both. */
-export function useTonight(mediaType?: 'movie' | 'tv', genre?: string) {
+export function useTonight(mediaType?: 'movie' | 'tv', genre?: string, friend?: string) {
   // The interface's language, not the browser's: the genres named in the reasons
   // sit inside its sentences.
   const language = useLocaleStore((state) => state.locale) === 'ro' ? 'ro-RO' : 'en-US';
   return useQuery<TonightResponse>({
-    queryKey: ['discovery', 'tonight', language, mediaType, genre],
+    queryKey: ['discovery', 'tonight', language, mediaType, genre, friend],
     queryFn: async () => {
-      const params = { language, media_type: mediaType, genre };
+      const params = { language, media_type: mediaType, genre, with: friend };
       const res = await api.get('/media/tonight', { params });
       return res.data;
     },
