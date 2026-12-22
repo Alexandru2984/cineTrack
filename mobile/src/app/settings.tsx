@@ -48,6 +48,7 @@ import { AppText } from '@/components/app-text';
 import { BlockedUsersCard } from '@/components/blocked-users-card';
 import { CalendarFeedSection } from '@/components/calendar-feed-section';
 import { LanguageSection } from '@/components/language-section';
+import { StreamingServicesSection } from '@/components/streaming-services-section';
 import { SegmentedControl } from '@/components/segmented-control';
 import { UserAvatar } from '@/components/user-avatar';
 import { radius, spacing } from '@/constants/theme';
@@ -709,6 +710,8 @@ export default function SettingsScreen() {
               />
             ) : null}
           </View>
+
+          <StreamingServicesSection />
 
           <LanguageSection />
 

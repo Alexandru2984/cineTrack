@@ -33,6 +33,7 @@ async function fetchNotifications(
   return apiRequest<NotificationListResponse>(
     withQuery('/notifications', {
       limit,
+      titles: true,
       before: cursor?.before,
       before_id: cursor?.beforeId,
     }),

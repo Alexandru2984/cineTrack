@@ -1,8 +1,4 @@
-import type {
-  NotificationKind,
-  NotificationListResponse,
-  SocialNotification,
-} from '@/types';
+import type { AppNotification, NotificationListResponse } from '@/types';
 
 export interface NotificationCursor {
   before: string;
@@ -11,14 +7,16 @@ export interface NotificationCursor {
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
-export function notificationAction(t: Translate, kind: NotificationKind) {
-  switch (kind) {
+export function notificationAction(t: Translate, notification: AppNotification) {
+  switch (notification.kind) {
     case 'follow_request':
       return t('notifications.actionFollowRequest');
     case 'follow_accepted':
       return t('notifications.actionFollowAccepted');
     case 'new_follower':
       return t('notifications.actionNewFollower');
+    case 'now_streaming':
+      return t('notifications.nowStreaming', { service: notification.service });
   }
 }
 
@@ -32,7 +30,7 @@ export function nextNotificationCursor(
 
 export function uniqueNotifications(
   pages: readonly NotificationListResponse[],
-): SocialNotification[] {
+): AppNotification[] {
   const seen = new Set<string>();
   return pages.flatMap((page) =>
     page.items.filter((item) => {
