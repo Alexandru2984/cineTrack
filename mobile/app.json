@@ -168,7 +168,8 @@
             "enableShrinkResourcesInReleaseBuilds": true
           }
         }
-      ]
+      ],
+      "./plugins/with-pinned-bouncycastle"
     ],
     "experiments": {
       "typedRoutes": true,
