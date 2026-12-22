@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiRequest } from '@/lib/api';
 import { withQuery } from '@/lib/http';
-import { shareRecapCard } from '@/lib/recap';
+import { shareCard } from '@/lib/share-card';
 import { useLocaleStore } from '@/store/locale';
 import type { RecapShare } from '@/types';
 
@@ -45,5 +45,12 @@ export function useSetRecapShare(year: number) {
 
 export function useShareRecapCard(year: number) {
   const locale = useLocaleStore((state) => state.locale);
-  return useMutation({ mutationFn: () => shareRecapCard(year, locale) });
+  return useMutation({
+    mutationFn: () =>
+      shareCard(
+        '/stats/me/wrapped/card.png',
+        { year, lang: locale, utc_offset_minutes: -new Date().getTimezoneOffset() },
+        String(year),
+      ),
+  });
 }

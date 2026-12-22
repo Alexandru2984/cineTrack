@@ -26,6 +26,7 @@ import { AddToListSheet } from '@/components/add-to-list-sheet';
 import { imageUrl, Poster } from '@/components/poster';
 import { ErrorState, LoadingState } from '@/components/screen-state';
 import { SegmentedControl } from '@/components/segmented-control';
+import { TitleCardButton } from '@/components/title-card-button';
 import { TrackingFeedbackSheet } from '@/components/tracking-feedback-sheet';
 import { WatchProviders } from '@/components/watch-providers';
 import { CommunityRating } from '@/components/community-rating';
@@ -368,6 +369,7 @@ export default function MediaDetailScreen() {
               })
             }
           />
+          <TitleCardButton path={String(item.tmdb_id)} type={type} name={String(item.tmdb_id)} compact />
         </View>
 
         <View style={styles.section}>
@@ -778,7 +780,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
   },
   shareAction: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'flex-start',
+    gap: spacing.sm,
     paddingHorizontal: spacing.lg,
   },
   listAction: {
