@@ -18,7 +18,6 @@ import {
   useDisableTwoFactor,
 } from '@/hooks/useAuth';
 import { QRCodeSVG } from 'qrcode.react';
-import { useImportJobs, useStartImport, useImportJob } from '@/hooks/useImport';
 import {
   useAcceptFollowRequest,
   useFollowRequests,
@@ -26,12 +25,10 @@ import {
 } from '@/hooks/useSocial';
 import { getApiErrorMessage } from '@/lib/api';
 import { formatDateTime } from '@/lib/utils';
-import type { ImportJob } from '@/types';
 import {
   AlertTriangle,
   CheckCircle2,
   ChevronRight,
-  DownloadCloud,
   ImageUp,
   Info,
   History,
@@ -43,11 +40,11 @@ import {
   Monitor,
   ShieldCheck,
   Trash2,
-  UploadCloud,
   UserCircle2,
   UserRoundCheck,
   X,
 } from 'lucide-react';
+import { ImportCard } from '@/components/ImportCard';
 import { InstallAppCard } from '@/components/InstallAppCard';
 import { CalendarFeedCard } from '@/components/CalendarFeedCard';
 import { BlockedUsersCard } from '@/components/BlockedUsersCard';
@@ -339,167 +336,6 @@ function ProfilePictureCard() {
         <p className="mt-3 text-sm text-[hsl(var(--destructive))]">
           {getApiErrorMessage(upload.error, t('settings.uploadError'))}
         </p>
-      )}
-    </section>
-  );
-}
-
-function ImportSummary({ job }: { job: ImportJob }) {
-  const t = useT();
-  if (job.status === 'failed') {
-    return (
-      <p className="mt-3 text-sm text-[hsl(var(--destructive))]">
-        {t('settings.importFailed', { error: job.error ?? t('settings.unknownError') })}
-      </p>
-    );
-  }
-  if (job.status === 'pending' || job.status === 'running') {
-    const totals = job.totals;
-    return (
-      <div className="mt-3 flex items-center gap-2 text-sm text-[hsl(var(--muted-foreground))]">
-        <Loader2 className="h-4 w-4 animate-spin" />
-        {t('settings.importing')}{' '}
-        {totals && (
-          <span>
-            {t('settings.importProgress', {
-              shows: totals.shows,
-              movies: totals.movies,
-              episodes: totals.episodes_linked,
-            })}
-          </span>
-        )}
-      </div>
-    );
-  }
-  // completed
-  const totals = job.totals;
-  return (
-    <div className="mt-3 rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--accent))]/40 p-4">
-      <p className="flex items-center gap-2 text-sm font-medium text-green-600">
-        <CheckCircle2 className="h-4 w-4" /> {t('settings.importComplete')}
-      </p>
-      {totals && (
-        <ul className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-sm text-[hsl(var(--muted-foreground))] sm:grid-cols-3">
-          <li>{t('settings.countShows', { count: totals.shows })}</li>
-          <li>{t('settings.countMovies', { count: totals.movies })}</li>
-          <li>{t('settings.countEpisodes', { count: totals.episodes_linked })}</li>
-          {totals.rewatches > 0 && <li>{t('settings.countRewatches', { count: totals.rewatches })}</li>}
-          {totals.episodes_date_only > 0 && <li>{t('settings.countDateOnly', { count: totals.episodes_date_only })}</li>}
-          {totals.unresolved.length > 0 && <li>{t('settings.countUnresolved', { count: totals.unresolved.length })}</li>}
-        </ul>
-      )}
-      {totals && totals.unresolved.length > 0 && (
-        <p className="mt-2 text-xs text-[hsl(var(--muted-foreground))]">
-          {t('settings.couldntMatch', {
-            list: totals.unresolved.slice(0, 8).join(', ') + (totals.unresolved.length > 8 ? '…' : ''),
-          })}
-        </p>
-      )}
-    </div>
-  );
-}
-
-function ImportCard() {
-  const t = useT();
-  const { data: jobs } = useImportJobs();
-  const startImport = useStartImport();
-  const [startedJobId, setStartedJobId] = useState<string | null>(null);
-  const [shows, setShows] = useState<File | null>(null);
-  const [movies, setMovies] = useState<File | null>(null);
-  const [rewatches, setRewatches] = useState<File | null>(null);
-
-  const existing = jobs?.[0] ?? null;
-  const activeJobId = startedJobId ?? (existing && existing.status !== 'failed' ? existing.id : null);
-  const { data: polledJob } = useImportJob(activeJobId);
-  const job = polledJob ?? existing;
-  const showForm = !job || job.status === 'failed';
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    startImport.mutate(
-      { shows, movies, rewatches },
-      { onSuccess: (data) => setStartedJobId(data.job_id) }
-    );
-  };
-
-  return (
-    <section
-      id="import"
-      tabIndex={-1}
-      className="scroll-mt-20 rounded-lg border border-[hsl(var(--border))] p-6 focus:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
-    >
-      <h2 className="flex items-center gap-2 text-lg font-semibold">
-        <DownloadCloud className="h-5 w-5 text-[hsl(var(--primary))]" /> {t('settings.importTitle')}
-      </h2>
-      <p className="mt-1 text-sm text-[hsl(var(--muted-foreground))]">
-        {t('settings.importIntroPre')} <code>shows.json</code> {t('settings.andConnector')}{' '}
-        <code>movies.json</code>{t('settings.importIntroPost')}
-      </p>
-
-      {job && <ImportSummary job={job} />}
-
-      {showForm && (
-        <form onSubmit={handleSubmit} className="mt-4 space-y-4 max-w-md">
-          <div>
-            <label htmlFor="import-shows" className="block text-sm font-medium mb-1">
-              shows.json <span className="text-[hsl(var(--muted-foreground))]">{t('settings.required')}</span>
-            </label>
-            <input
-              id="import-shows"
-              type="file"
-              accept=".json,application/json"
-              onChange={(e) => setShows(e.target.files?.[0] ?? null)}
-              className="block w-full text-sm file:mr-3 file:rounded-md file:border-0 file:bg-[hsl(var(--primary))] file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-[hsl(var(--primary-foreground))] hover:file:opacity-90"
-            />
-          </div>
-          <div>
-            <label htmlFor="import-movies" className="block text-sm font-medium mb-1">
-              movies.json <span className="text-[hsl(var(--muted-foreground))]">{t('settings.optional')}</span>
-            </label>
-            <input
-              id="import-movies"
-              type="file"
-              accept=".json,application/json"
-              onChange={(e) => setMovies(e.target.files?.[0] ?? null)}
-              className="block w-full text-sm file:mr-3 file:rounded-md file:border-0 file:bg-[hsl(var(--secondary))] file:px-3 file:py-1.5 file:text-sm file:font-medium hover:file:opacity-90"
-            />
-          </div>
-          <div>
-            <label htmlFor="import-rewatches" className="block text-sm font-medium mb-1">
-              rewatched_episode.csv{' '}
-              <span className="text-[hsl(var(--muted-foreground))]">{t('settings.rewatchesOptional')}</span>
-            </label>
-            <input
-              id="import-rewatches"
-              type="file"
-              accept=".csv,text/csv"
-              onChange={(e) => setRewatches(e.target.files?.[0] ?? null)}
-              className="block w-full text-sm file:mr-3 file:rounded-md file:border-0 file:bg-[hsl(var(--secondary))] file:px-3 file:py-1.5 file:text-sm file:font-medium hover:file:opacity-90"
-            />
-          </div>
-
-          {startImport.error && (
-            <p className="text-sm text-[hsl(var(--destructive))]">
-              {getApiErrorMessage(startImport.error, t('settings.importStartError'))}
-            </p>
-          )}
-          <p className="text-xs text-[hsl(var(--muted-foreground))]">
-            {t('settings.importBackground')}
-          </p>
-
-          <button
-            type="submit"
-            disabled={startImport.isPending || !shows}
-            className="flex items-center gap-2 rounded-md bg-[hsl(var(--primary))] px-4 py-2 text-sm font-medium text-[hsl(var(--primary-foreground))] hover:opacity-90 disabled:opacity-50"
-          >
-            {startImport.isPending ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <UploadCloud className="h-4 w-4" />
-            )}
-            {t('settings.startImport')}
-          </button>
-        </form>
       )}
     </section>
   );

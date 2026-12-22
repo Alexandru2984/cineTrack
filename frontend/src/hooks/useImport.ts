@@ -12,7 +12,7 @@ export function useImportJobs() {
   return useQuery<ImportJob[]>({
     queryKey: ['import', 'jobs'],
     queryFn: async () => {
-      const res = await api.get('/import/jobs');
+      const res = await api.get('/import/jobs', { params: { all: true } });
       return res.data;
     },
   });
@@ -27,6 +27,24 @@ export function useStartImport() {
       if (files.movies) form.append('movies', files.movies);
       if (files.rewatches) form.append('rewatches', files.rewatches);
       const res = await api.post<{ job_id: string }>('/import/tvtime', form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      return res.data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['import', 'jobs'] });
+    },
+  });
+}
+
+/** Letterboxd, IMDb, or MyAnimeList: the server tells which by what is inside. */
+export function useStartFileImport() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (files: File[]) => {
+      const form = new FormData();
+      for (const file of files) form.append('file', file);
+      const res = await api.post<{ job_id: string }>('/import/file', form, {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
       return res.data;

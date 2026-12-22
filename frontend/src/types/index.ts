@@ -796,12 +796,19 @@ export interface ImportTotals {
   episodes_date_only: number;
   rewatches: number;
   unresolved: string[];
+  /** Missing from imports finished before the other services. */
+  watchlist?: number;
+  ratings?: number;
+  skipped?: number;
 }
 
 export type ImportStatus = 'pending' | 'running' | 'completed' | 'failed';
 
+export type ImportSource = 'tvtime' | 'letterboxd' | 'imdb' | 'myanimelist';
+
 export interface ImportJob {
   id: string;
+  source: ImportSource;
   status: ImportStatus;
   totals: ImportTotals | null;
   error: string | null;
