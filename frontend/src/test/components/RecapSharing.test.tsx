@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RecapSharePanel } from '@/components/recap/RecapSharePanel';
-import { ShareImageButton } from '@/components/recap/ShareImageButton';
+import { RecapImageButton } from '@/components/recap/RecapImageButton';
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
@@ -42,11 +42,11 @@ afterEach(() => {
   Reflect.deleteProperty(navigator, 'canShare');
 });
 
-describe('ShareImageButton', () => {
+describe('RecapImageButton', () => {
   it('hands the picture to the share sheet where there is one', async () => {
     const share = vi.fn().mockResolvedValue(undefined);
     withShareSheet(share);
-    show(<ShareImageButton year={2026} />);
+    show(<RecapImageButton year={2026} />);
     await userEvent.click(screen.getByRole('button', { name: 'Share picture' }));
 
     await waitFor(() => expect(share).toHaveBeenCalledOnce());
@@ -62,7 +62,7 @@ describe('ShareImageButton', () => {
       .mockRejectedValueOnce(new DOMException('expired', 'NotAllowedError'))
       .mockResolvedValue(undefined);
     withShareSheet(share);
-    show(<ShareImageButton year={2026} />);
+    show(<RecapImageButton year={2026} />);
     await userEvent.click(screen.getByRole('button', { name: 'Share picture' }));
     expect(await screen.findByText('The picture is ready. Tap once more.')).toBeInTheDocument();
 
@@ -73,21 +73,21 @@ describe('ShareImageButton', () => {
 
   it('says nothing when the member closes the sheet', async () => {
     withShareSheet(vi.fn().mockRejectedValue(new DOMException('closed', 'AbortError')));
-    show(<ShareImageButton year={2026} />);
+    show(<RecapImageButton year={2026} />);
     await userEvent.click(screen.getByRole('button', { name: 'Share picture' }));
     await waitFor(() => expect(screen.getByRole('button')).toBeEnabled());
     expect(screen.getByRole('status')).toBeEmptyDOMElement();
   });
 
   it('downloads it everywhere else', async () => {
-    show(<ShareImageButton year={2026} />);
+    show(<RecapImageButton year={2026} />);
     await userEvent.click(screen.getByRole('button', { name: 'Download picture' }));
     await waitFor(() => expect(mocks.saveFile).toHaveBeenCalledWith(CARD, 'vazute-2026.png'));
   });
 
   it('admits when the picture could not be made', async () => {
     mocks.get.mockRejectedValue(new Error('down'));
-    show(<ShareImageButton year={2026} />);
+    show(<RecapImageButton year={2026} />);
     await userEvent.click(screen.getByRole('button', { name: 'Download picture' }));
     expect(await screen.findByText(/could not be made/)).toBeInTheDocument();
   });

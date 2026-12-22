@@ -38,6 +38,9 @@ and release versions follow semantic versioning.
   The link is off until its owner turns it on, names nobody unless asked to, and
   a link that was turned off never works again. The dashboard announces the
   recap from December to the middle of January.
+- Films, series and episodes can be sent as a picture from their own page, on
+  web and mobile: the poster or the episode's still, what the member is saying
+  about it (watched, watching, want to watch) and the rating they gave.
 
 ### Changed
 
@@ -77,6 +80,8 @@ and release versions follow semantic versioning.
   unchanged.
 - In January the recap opens on the year that just ended instead of an empty
   new one.
+- The yearly recap calls Japanese animation Anime, as the library filter does,
+  instead of TMDB's Animation.
 - A series added to a library soon after it was refreshed as an untracked
   title waited up to a day for its next schedule refresh. It now follows the
   six-hour cadence of tracked series from the moment it is tracked, so its

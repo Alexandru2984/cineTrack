@@ -1,7 +1,7 @@
 import { Check, Copy, Share2 } from 'lucide-react';
 import { useState } from 'react';
 
-import { ShareImageButton } from '@/components/recap/ShareImageButton';
+import { RecapImageButton } from '@/components/recap/RecapImageButton';
 import { Switch } from '@/components/Switch';
 import { useRecapShare, useSetRecapShare } from '@/hooks/useRecap';
 import { useT } from '@/hooks/useT';
@@ -42,7 +42,7 @@ export function RecapSharePanel({ year }: { year: number }) {
         {t('recap.shareTitle')}
       </h2>
       <p className="mt-1 text-sm text-[hsl(var(--muted-foreground))]">{t('recap.shareImageHint')}</p>
-      <ShareImageButton year={year} className="mt-4 [&>button]:border [&>button]:border-[hsl(var(--border))]" />
+      <RecapImageButton year={year} className="mt-4 [&>button]:border [&>button]:border-[hsl(var(--border))]" />
 
       <div className="mt-5 border-t border-[hsl(var(--border))] pt-5">
         <div className="flex items-start justify-between gap-4">

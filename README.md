@@ -24,6 +24,7 @@ production/EAS procedure is documented in
 - **Activity Heatmap** — GitHub-style contribution calendar for your viewing history
 - **Detailed Stats** — Total watch time, streak tracking, genre distribution, monthly activity charts
 - **Yearly Recap** — The year as a full-screen story: hours, most-watched titles, genres, longest binge, viewing habits, languages, and streaks. It can be shared as a story-sized picture or as an opt-in public link with its own preview card. Days filled in with old history are left out
+- **Share Pictures** — Send a film, series or episode as a story-sized picture with your status and rating on it, from its own page
 - **Where to Watch** — Region-aware streaming/rent/buy availability on each title (TMDB Watch Providers, powered by JustWatch, cached in PostgreSQL)
 - **TMDB Integration** — Search a daily local catalog and refresh focused metadata/release schedules through bounded background jobs
 - **Import from TV Time** — Upload your TV Time export and bring over your whole library, episode history and rewatches (background job with progress + a matched/unmatched summary)

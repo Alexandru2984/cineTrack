@@ -28,6 +28,10 @@ vi.mock('react-router', async (importOriginal) => {
   };
 });
 
+vi.mock('@/components/TitleCardButton', () => ({
+  TitleCardButton: (props: object) => <div data-testid="card">{JSON.stringify(props)}</div>,
+}));
+
 vi.mock('@/hooks/useMedia', () => ({
   useMediaDetail: () => ({
     data: {
@@ -267,5 +271,14 @@ describe('MediaDetail episode tracking', () => {
       },
       expect.objectContaining({ onSuccess: expect.any(Function) }),
     );
+  });
+
+  it('offers a picture of the title, of its own kind', () => {
+    renderPage();
+    expect(JSON.parse(screen.getByTestId('card').textContent ?? '')).toMatchObject({
+      path: '1399',
+      type: 'tv',
+      name: '1399',
+    });
   });
 });

@@ -12,6 +12,10 @@ const mocks = vi.hoisted(() => ({
   setPlanned: vi.fn(),
 }));
 
+vi.mock('@/components/TitleCardButton', () => ({
+  TitleCardButton: (props: object) => <div data-testid="card">{JSON.stringify(props)}</div>,
+}));
+
 vi.mock('@/hooks/useMedia', () => ({
   useEpisodeDetail: () => ({
     data: mocks.episode,
@@ -111,5 +115,14 @@ describe('EpisodeDetailPage', () => {
     expect(screen.queryByRole('button', { name: 'Mark watched' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Remove from Watch next' })).toBeEnabled();
     expect(screen.getByText(/after its release date/i)).toBeVisible();
+  });
+
+  it('offers a picture of the episode', () => {
+    renderPage();
+    expect(JSON.parse(screen.getByTestId('card').textContent ?? '')).toEqual({
+      path: `episodes/${availableEpisode.episode_id}`,
+      says: 'false:false',
+      name: '1399-S02E03',
+    });
   });
 });

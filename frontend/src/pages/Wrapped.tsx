@@ -5,7 +5,7 @@ import { LoadingSpinner } from '@/components/LoadingSpinner';
 import { RecapDetails } from '@/components/recap/RecapDetails';
 import { RecapSharePanel } from '@/components/recap/RecapSharePanel';
 import { RecapStory } from '@/components/recap/RecapStory';
-import { ShareImageButton } from '@/components/recap/ShareImageButton';
+import { RecapImageButton } from '@/components/recap/RecapImageButton';
 import { usePageTitle } from '@/hooks/usePageTitle';
 import { useWrapped } from '@/hooks/useStats';
 import { useT } from '@/hooks/useT';
@@ -91,7 +91,7 @@ export default function WrappedPage() {
         <RecapStory
           recap={data}
           heading={t('recap.yearMine')}
-          finale={<ShareImageButton year={year} />}
+          finale={<RecapImageButton year={year} />}
           onClose={() => setPlaying(false)}
         />
       )}

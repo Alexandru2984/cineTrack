@@ -12,7 +12,7 @@ import type {
   WatchProviders,
 } from '@/types';
 
-function preferredLanguage() {
+export function preferredLanguage() {
   const language = typeof navigator === 'undefined' ? '' : navigator.language;
   return /^[A-Za-z]{2}(?:-[A-Za-z]{2})?$/.test(language) ? language : 'en-US';
 }
