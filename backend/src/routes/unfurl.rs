@@ -22,7 +22,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::errors::AppError;
-use crate::routes::title_pages::{escape, html_page, shorten};
+use crate::routes::title_pages::{escape, html_page, shorten, Language};
 
 /// The same routes, carrying the shared budget.
 ///
@@ -48,7 +48,9 @@ pub fn configure_rate_limited(
             .route("/media/{tmdb_id}", web::get().to(media_card))
             .route("/media/{tmdb_id}", web::head().to(media_card))
             .route("/profile/{username}", web::get().to(profile_card))
-            .route("/profile/{username}", web::head().to(profile_card)),
+            .route("/profile/{username}", web::head().to(profile_card))
+            .route("/recap/{id}", web::get().to(recap_card))
+            .route("/recap/{id}", web::head().to(recap_card)),
     );
 }
 
@@ -70,7 +72,9 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
             .route("/media/{tmdb_id}", web::get().to(media_card))
             .route("/media/{tmdb_id}", web::head().to(media_card))
             .route("/profile/{username}", web::get().to(profile_card))
-            .route("/profile/{username}", web::head().to(profile_card)),
+            .route("/profile/{username}", web::head().to(profile_card))
+            .route("/recap/{id}", web::get().to(recap_card))
+            .route("/recap/{id}", web::head().to(recap_card)),
     );
 }
 
@@ -302,6 +306,55 @@ async fn profile_card(
         url: format!("{SITE}/profile/{name}"),
         image: format!("{SITE}/og-image.png"),
     }))
+}
+
+/// A shared recap, pictured by the card drawn for it. One that is switched off
+/// is the generic card, as if it had never been.
+async fn recap_card(
+    pool: web::Data<PgPool>,
+    path: web::Path<Uuid>,
+) -> Result<HttpResponse, AppError> {
+    let id = path.into_inner();
+    let path = format!("/recap/{id}");
+    let Some(shared) = crate::routes::recap::load_shared(pool.get_ref(), id).await? else {
+        return Ok(unindexed(html(Card::generic(&path))));
+    };
+    let year = shared.recap.year;
+    let hours = shared.recap.total_hours.round() as i64;
+    let titles = shared.recap.distinct_titles;
+    let (title, description) = match (shared.language, shared.username) {
+        (Language::Ro, Some(name)) => (
+            format!("{year} văzut de {name}"),
+            format!("{titles} titluri, {hours} ore. Fă-ți și tu recap-ul pe Văzute."),
+        ),
+        (Language::Ro, None) => (
+            format!("Anul meu {year} în filme și seriale"),
+            format!("{titles} titluri, {hours} ore. Fă-ți și tu recap-ul pe Văzute."),
+        ),
+        (Language::En, Some(name)) => (
+            format!("{name}'s {year} in film and TV"),
+            format!("{titles} titles, {hours} hours. Make yours on Văzute."),
+        ),
+        (Language::En, None) => (
+            format!("My {year} in film and TV"),
+            format!("{titles} titles, {hours} hours. Make yours on Văzute."),
+        ),
+    };
+    Ok(unindexed(html(Card {
+        title,
+        description,
+        url: format!("{SITE}{path}"),
+        image: format!("{SITE}/api/recaps/{id}/preview.png"),
+    })))
+}
+
+/// Somebody's year is for whoever they sent it to, not for a search index.
+fn unindexed(mut response: HttpResponse) -> HttpResponse {
+    response.headers_mut().insert(
+        actix_web::http::header::HeaderName::from_static("x-robots-tag"),
+        actix_web::http::header::HeaderValue::from_static("noindex"),
+    );
+    response
 }
 
 #[cfg(test)]

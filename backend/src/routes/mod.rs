@@ -17,6 +17,7 @@ pub mod moderation;
 pub mod new_episodes;
 pub mod notifications;
 pub mod push;
+pub mod recap;
 pub mod reports;
 pub mod sitemaps;
 pub mod stats;
@@ -64,6 +65,7 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
             .configure(history::configure)
             .configure(lists::configure)
             .configure(stats::configure)
+            .configure(recap::configure)
             .configure(import::configure),
     );
 }
@@ -118,6 +120,7 @@ pub fn configure_with_rate_limits(
             .configure(history::configure)
             .configure(lists::configure)
             .configure(stats::configure)
+            .configure(recap::configure)
             .configure(import::configure),
     );
 }
