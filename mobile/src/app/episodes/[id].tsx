@@ -24,6 +24,7 @@ import {
 import { useEpisodeDetail, useSetEpisodeReaction } from '@/hooks/use-media';
 import { useT } from '@/hooks/use-t';
 import { useTheme } from '@/hooks/use-theme';
+import { TitleCardButton } from '@/components/title-card-button';
 import { EpisodeReactions } from '@/components/episode-reactions';
 import { episodePath, publicUrl } from '@/lib/deep-links';
 import { episodeCode, formatDate, formatDateTime, formatRuntime } from '@/lib/format';
@@ -194,6 +195,7 @@ export default function EpisodeDetailScreen() {
               })
             }
           />
+          <TitleCardButton path={`episodes/${item.episode_id}`} name={`${item.tmdb_id}-${code}`} />
         </View>
 
         {!canManage ? (

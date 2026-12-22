@@ -17,7 +17,7 @@ import type {
 import { fetchCommunityRating } from '@/lib/community-rating';
 import { fetchWatchProviders } from '@/lib/watch-providers';
 
-function usePreferredLanguage() {
+export function usePreferredLanguage() {
   return mediaLanguageFromLocales(useLocales());
 }
 
