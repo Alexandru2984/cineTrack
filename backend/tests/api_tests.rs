@@ -11815,6 +11815,7 @@ async fn test_account_export_requires_password_and_excludes_credentials() {
     assert!(body["badges"].is_array());
     assert!(body["discovery_dismissals"].is_array());
     assert!(body["recap_shares"].is_array());
+    assert!(body["streaming_services"].is_array());
     assert_eq!(
         body["security_activity"][0]["event_type"],
         "account_registered"
@@ -16709,6 +16710,368 @@ async fn dismissing_a_recommendation_hides_it_and_cools_its_genre() {
 
 /// "What do I watch tonight?" suggests what the member could put on now, out of
 /// their own list, and nothing else.
+/// Answers TMDB requests from a table of path prefixes until it is dropped.
+/// What the table does not have is a 404.
+async fn spawn_tmdb(answers: Vec<(&'static str, Value)>) -> (String, tokio::task::JoinHandle<()>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::task::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = vec![0_u8; 4096];
+            let read = stream.read(&mut request).await.unwrap();
+            let line = String::from_utf8_lossy(&request[..read]).to_string();
+            let path = line.split_whitespace().nth(1).unwrap_or_default();
+            let (status, body) = answers
+                .iter()
+                .find(|(prefix, _)| path.starts_with(prefix))
+                .map_or(("404 Not Found", "{}".to_string()), |(_, body)| {
+                    ("200 OK", body.to_string())
+                });
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len(),
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+        }
+    });
+    (format!("http://{address}"), server)
+}
+
+/// What a title streams on, as TMDB says it.
+fn streams_on(region: &str, services: &[(i32, &str)]) -> Value {
+    let flatrate: Vec<_> = services
+        .iter()
+        .map(|(id, name)| json!({"provider_id": id, "provider_name": name, "display_priority": id}))
+        .collect();
+    // One to rent as well, which is not something the member can just start.
+    let rent = json!([{"provider_id": 10, "provider_name": "Amazon Video", "display_priority": 1}]);
+    json!({"id": 1, "results": {region: {"flatrate": flatrate, "rent": rent}}})
+}
+
+async fn check_streaming(
+    pool: &PgPool,
+    answers: Vec<(&'static str, Value)>,
+) -> cinetrack::services::streaming::StreamingSummary {
+    let (url, server) = spawn_tmdb(answers).await;
+    let mut config = test_config();
+    config.tmdb_base_url = url;
+    let summary = cinetrack::services::streaming::sync_streaming_availability(
+        pool,
+        &cinetrack::services::tmdb::TmdbService::new(&config),
+        cinetrack::services::release_schedule::ReleaseScheduleOptions {
+            budget: 10,
+            request_delay: std::time::Duration::ZERO,
+        },
+    )
+    .await
+    .unwrap();
+    server.abort();
+    summary
+}
+
+#[actix_web::test]
+#[ignore = "requires test DB"]
+async fn a_member_picks_the_services_of_their_country() {
+    let pool = setup_pool().await;
+    clean_db(&pool).await;
+    let service = |id: i32, name: &str, priority: i32| {
+        json!({"provider_id": id, "provider_name": name, "logo_path": "/logo.png",
+               "display_priority": 99, "display_priorities": {"RO": priority}})
+    };
+    let (url, server) = spawn_tmdb(vec![
+        (
+            "/watch/providers/movie?watch_region=RO",
+            json!({"results": [
+                service(190, "Curiosity Stream", 1),
+                service(10, "Amazon Video", 2),
+                service(1899, "HBO Max", 25),
+            ]}),
+        ),
+        (
+            "/watch/providers/tv?watch_region=RO",
+            json!({"results": [service(8, "Netflix", 3), service(1899, "HBO Max", 25)]}),
+        ),
+    ])
+    .await;
+    let mut config = test_config();
+    config.tmdb_base_url = url;
+    let app = actix_test::init_service(create_app_with_config(pool.clone(), config.clone())).await;
+    let (token, _, user_id) =
+        register_user(&app, "servicesuser", "services@mailbox.dev", "Pass1234").await;
+
+    let call = |method: actix_web::http::Method, path: &str| {
+        actix_test::TestRequest::default()
+            .method(method)
+            .uri(&format!("/api/media/streaming-services{path}"))
+            .insert_header(("Authorization", format!("Bearer {token}")))
+            .peer_addr(peer_addr())
+            .to_request()
+    };
+    use actix_web::http::Method;
+
+    let body: Value = actix_test::call_and_read_body_json(&app, call(Method::GET, "")).await;
+    assert_eq!(body["region"], "RO");
+    let listed: Vec<_> = body["services"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| (entry["name"].as_str().unwrap(), entry["selected"] == true))
+        .collect();
+    assert_eq!(
+        listed,
+        vec![
+            ("Netflix", false),
+            ("HBO Max", false),
+            ("Curiosity Stream", false)
+        ],
+        "well known first, each once, and no shops"
+    );
+
+    // Twice, as a double tap would.
+    for _ in 0..2 {
+        let response = actix_test::call_service(&app, call(Method::PUT, "/8")).await;
+        assert_eq!(response.status(), 204);
+    }
+    let body: Value = actix_test::call_and_read_body_json(&app, call(Method::GET, "")).await;
+    assert_eq!(body["services"][0]["selected"], true);
+    assert_eq!(body["services"][1]["selected"], false);
+
+    for bad in ["/0", "/-3", "/netflix"] {
+        let response = actix_test::call_service(&app, call(Method::PUT, bad)).await;
+        assert_eq!(response.status(), 400, "{bad} should be refused");
+    }
+    sqlx::query(
+        "INSERT INTO user_streaming_services (user_id, provider_id)
+         SELECT $1::uuid, 5000 + number FROM generate_series(1, 59) number",
+    )
+    .bind(&user_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let response = actix_test::call_service(&app, call(Method::PUT, "/337")).await;
+    assert_eq!(response.status(), 409, "the number of services is bounded");
+    let response = actix_test::call_service(&app, call(Method::PUT, "/8")).await;
+    assert_eq!(response.status(), 204, "one already picked is not one more");
+
+    let response = actix_test::call_service(&app, call(Method::DELETE, "/8")).await;
+    assert_eq!(response.status(), 204);
+    let left: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM user_streaming_services WHERE user_id = $1::uuid AND provider_id = 8",
+    )
+    .bind(&user_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(left, 0);
+
+    let anonymous = actix_test::TestRequest::get()
+        .uri("/api/media/streaming-services")
+        .peer_addr(peer_addr())
+        .to_request();
+    assert_eq!(
+        actix_test::call_service(&app, anonymous).await.status(),
+        401
+    );
+    server.abort();
+}
+
+#[actix_web::test]
+#[ignore = "requires test DB"]
+async fn a_title_arriving_on_a_members_service_is_announced_once() {
+    use cinetrack::services::push::enqueue_due_release_pushes;
+
+    let pool = setup_pool().await;
+    clean_db(&pool).await;
+    let app = actix_test::init_service(create_app(pool.clone())).await;
+    let mut tokens = Vec::new();
+    // Has Netflix; has Netflix and HBO Max; has Netflix, but in Germany; has
+    // Netflix and finished the film; picked nothing.
+    for name in ["netflix", "both", "germany", "finished", "nothing"] {
+        let (token, _, user_id) = register_user(
+            &app,
+            &format!("on{name}"),
+            &format!("on{name}@mailbox.dev"),
+            "Pass1234",
+        )
+        .await;
+        tokens.push((token, Uuid::parse_str(&user_id).unwrap()));
+    }
+    let film: Uuid = sqlx::query_scalar(
+        "INSERT INTO media (tmdb_id, media_type, title, release_date, metadata_level)
+         VALUES (691001, 'movie', 'Arriving Film', CURRENT_DATE - 100, 'detail') RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    // Better in every way, and on nobody's service.
+    let better: Uuid = sqlx::query_scalar(
+        "INSERT INTO media (tmdb_id, media_type, title, release_date, metadata_level, tmdb_vote_average)
+         VALUES (691002, 'movie', 'Better Film', CURRENT_DATE - 100, 'detail', 9.5) RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    for (index, (_, user_id)) in tokens.iter().enumerate() {
+        let status = if index == 3 {
+            "completed"
+        } else {
+            "plan_to_watch"
+        };
+        sqlx::query("INSERT INTO user_media (user_id, media_id, status) VALUES ($1, $2, $3)")
+            .bind(user_id)
+            .bind(film)
+            .bind(status)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let services: &[i32] = match index {
+            1 => &[8, 1899],
+            4 => &[],
+            _ => &[8],
+        };
+        sqlx::query(
+            "INSERT INTO user_streaming_services (user_id, provider_id)
+             SELECT $1, id FROM UNNEST($2::int[]) AS id",
+        )
+        .bind(user_id)
+        .bind(services)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let (first_token, first_user) = tokens[0].clone();
+    sqlx::query(
+        "INSERT INTO user_media (user_id, media_id, status) VALUES ($1, $2, 'plan_to_watch')",
+    )
+    .bind(first_user)
+    .bind(better)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO user_calendar_preferences (user_id, country_code) VALUES ($1, 'DE')")
+        .bind(tokens[2].1)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO push_devices
+            (user_id, expo_push_token, unregister_secret_hash, platform,
+             app_version, utc_offset_minutes, enabled_at)
+         VALUES ($1, 'ExpoPushToken[abcdefghijklmnopqrstuv]', repeat('a', 64),
+                 'android', '1.1.0', 0, NOW() - INTERVAL '3 days')",
+    )
+    .bind(first_user)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let hbo = (1899, "HBO Max");
+    let netflix = (8, "Netflix");
+    let due = || async {
+        sqlx::query("UPDATE media_availability_checks SET next_attempt_at = NOW()")
+            .execute(&pool)
+            .await
+            .unwrap();
+    };
+    let announced = || async {
+        sqlx::query_as::<_, (Uuid, String)>(
+            "SELECT user_id, provider_name FROM notifications WHERE kind = 'now_streaming'",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+
+    // What is there at the first look did not arrive.
+    let summary = check_streaming(&pool, vec![("/movie/691001/", streams_on("RO", &[hbo]))]).await;
+    assert_eq!(
+        (summary.selected, summary.checked, summary.failures),
+        (2, 1, 1)
+    );
+    assert!(announced().await.is_empty());
+    // Nothing is due again before tomorrow.
+    let summary = check_streaming(&pool, vec![]).await;
+    assert_eq!(summary.selected, 0);
+
+    due().await;
+    let answers = vec![
+        ("/movie/691001/", streams_on("RO", &[hbo, netflix])),
+        ("/movie/691002/", json!({"id": 1, "results": {}})),
+    ];
+    let summary = check_streaming(&pool, answers.clone()).await;
+    assert_eq!((summary.checked, summary.notified), (2, 1));
+    // The second member could already watch it on HBO Max, the third lives
+    // elsewhere, the fourth has seen it.
+    assert_eq!(announced().await, vec![(first_user, "Netflix".to_string())]);
+
+    let get = |path: &'static str| {
+        actix_test::TestRequest::get()
+            .uri(path)
+            .insert_header(("Authorization", format!("Bearer {first_token}")))
+            .peer_addr(peer_addr())
+            .to_request()
+    };
+    let body: Value =
+        actix_test::call_and_read_body_json(&app, get("/api/notifications?titles=true")).await;
+    assert_eq!(body["unread_count"], 1);
+    assert_eq!(body["items"][0]["kind"], "now_streaming");
+    assert_eq!(body["items"][0]["title"], "Arriving Film");
+    assert_eq!(body["items"][0]["tmdb_id"], 691001);
+    assert_eq!(body["items"][0]["service"], "Netflix");
+    // An app from before these knows only notifications about members.
+    let body: Value = actix_test::call_and_read_body_json(&app, get("/api/notifications")).await;
+    assert_eq!(body["unread_count"], 0);
+    assert_eq!(body["items"], json!([]));
+
+    assert_eq!(enqueue_due_release_pushes(&pool).await.unwrap(), 1);
+    assert_eq!(enqueue_due_release_pushes(&pool).await.unwrap(), 0);
+    let push: (String, String, i32) =
+        sqlx::query_as("SELECT title, body, tmdb_id FROM release_push_deliveries")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        push,
+        (
+            "Arriving Film".to_string(),
+            "Now on Netflix".to_string(),
+            691001
+        )
+    );
+
+    let body: Value = actix_test::call_and_read_body_json(&app, get("/api/media/tonight")).await;
+    assert_eq!(body["has_services"], true);
+    let titles: Vec<_> = body["picks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|pick| pick["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        titles,
+        vec!["Arriving Film", "Better Film"],
+        "what can be started comes first"
+    );
+    assert_eq!(body["picks"][0]["services"][0]["name"], "Netflix");
+    assert_eq!(body["picks"][1]["services"], json!([]));
+
+    // Gone for a day and back is the source losing it, not an arrival.
+    sqlx::query("DELETE FROM notifications")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for services in [vec![hbo], vec![hbo, netflix]] {
+        due().await;
+        check_streaming(&pool, vec![("/movie/691001/", streams_on("RO", &services))]).await;
+    }
+    assert!(announced().await.is_empty());
+    let body: Value = actix_test::call_and_read_body_json(&app, get("/api/media/tonight")).await;
+    assert_eq!(body["picks"][0]["services"][0]["name"], "Netflix");
+}
+
 #[actix_web::test]
 #[ignore = "requires test DB"]
 async fn tonight_suggests_what_can_be_watched_from_the_members_own_list() {

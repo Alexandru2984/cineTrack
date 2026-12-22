@@ -653,11 +653,14 @@ async fn export_account_data(
             'id', n.id,
             'kind', n.kind,
             'actor_username', actor.username,
+            'title', m.title,
+            'service', n.provider_name,
             'read_at', n.read_at,
             'created_at', n.created_at
         )
         FROM notifications n
-        JOIN users actor ON actor.id = n.actor_id
+        LEFT JOIN users actor ON actor.id = n.actor_id
+        LEFT JOIN media m ON m.id = n.media_id
         WHERE n.user_id = $1
         ORDER BY n.created_at, n.id"#,
     )
@@ -859,6 +862,27 @@ async fn export_account_data(
     .fetch_all(&mut *tx)
     .await?;
 
+    // The name is what the last look at a title called it; a service nothing on
+    // their list was ever on has only its id.
+    let streaming_services = sqlx::query_scalar::<_, serde_json::Value>(
+        r#"SELECT jsonb_build_object(
+            'provider_id', mine.provider_id,
+            'name', (
+                SELECT streaming.provider_name
+                FROM media_availability streaming
+                WHERE streaming.provider_id = mine.provider_id
+                LIMIT 1
+            ),
+            'added_at', mine.added_at
+        )
+        FROM user_streaming_services mine
+        WHERE mine.user_id = $1
+        ORDER BY mine.added_at, mine.provider_id"#,
+    )
+    .bind(user_id)
+    .fetch_all(&mut *tx)
+    .await?;
+
     // What the member currently has public, and under which address.
     let recap_shares = sqlx::query_scalar::<_, serde_json::Value>(
         r#"SELECT jsonb_build_object(
@@ -925,6 +949,7 @@ async fn export_account_data(
             badges,
             discovery_dismissals,
             recap_shares,
+            streaming_services,
         }))
 }
 

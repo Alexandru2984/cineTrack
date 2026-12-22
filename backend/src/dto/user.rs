@@ -66,6 +66,7 @@ pub struct AccountDataExport {
     pub discovery_dismissals: Vec<Value>,
     /// Public recap links that are switched on.
     pub recap_shares: Vec<Value>,
+    pub streaming_services: Vec<Value>,
 }
 
 #[cfg(test)]

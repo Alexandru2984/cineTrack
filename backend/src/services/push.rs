@@ -369,7 +369,34 @@ pub async fn enqueue_due_release_pushes(pool: &PgPool) -> Result<u64, sqlx::Erro
     .await?
     .rows_affected();
 
-    Ok(episodes + movies)
+    // One the member has not seen under the bell yet. The day is in the key
+    // because the same row comes back to life when a title returns months on.
+    let services = sqlx::query(
+        r#"INSERT INTO release_push_deliveries
+            (push_device_id, event_key, event_kind, title, body, tmdb_id, media_type)
+        SELECT
+            device.id,
+            'service:' || arrived.id::text || ':'
+                || (arrived.created_at AT TIME ZONE 'UTC')::date::text,
+            'service',
+            LEFT(media.title, 120),
+            'Now on ' || arrived.provider_name,
+            media.tmdb_id,
+            media.media_type
+        FROM push_devices device
+        JOIN notifications arrived
+          ON arrived.user_id = device.user_id
+         AND arrived.kind = 'now_streaming'
+         AND arrived.read_at IS NULL
+         AND arrived.created_at > GREATEST(NOW() - INTERVAL '1 day', device.enabled_at)
+        JOIN media ON media.id = arrived.media_id
+        ON CONFLICT (push_device_id, event_key) DO NOTHING"#,
+    )
+    .execute(pool)
+    .await?
+    .rows_affected();
+
+    Ok(episodes + movies + services)
 }
 
 async fn schedule_retry(

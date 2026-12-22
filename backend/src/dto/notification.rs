@@ -11,6 +11,10 @@ pub struct NotificationQuery {
     pub limit: Option<u32>,
     pub before: Option<DateTime<Utc>>,
     pub before_id: Option<Uuid>,
+    /// Also the ones about titles. Asked for, because an app from before them
+    /// expects every notification to name a member.
+    #[serde(default)]
+    pub titles: bool,
 }
 
 impl NotificationQuery {
@@ -33,11 +37,27 @@ impl NotificationQuery {
 pub struct NotificationItem {
     pub id: Uuid,
     pub kind: String,
-    pub actor_id: Uuid,
-    pub actor_username: String,
-    pub actor_avatar_url: Option<String>,
+    #[serde(flatten)]
+    pub subject: NotificationSubject,
     pub read_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum NotificationSubject {
+    Member {
+        actor_id: Uuid,
+        actor_username: String,
+        actor_avatar_url: Option<String>,
+    },
+    Title {
+        tmdb_id: i32,
+        media_type: String,
+        title: String,
+        poster_path: Option<String>,
+        service: String,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -57,6 +77,7 @@ mod tests {
             limit: Some(10),
             before: Some(Utc::now()),
             before_id: None,
+            titles: false,
         };
         assert!(query.validate().is_ok());
         assert!(query.cursor().is_err());
@@ -68,6 +89,7 @@ mod tests {
             limit: Some(51),
             before: None,
             before_id: None,
+            titles: false,
         };
         assert!(query.validate().is_err());
     }
