@@ -9,10 +9,11 @@ import { Chip } from '@/components/chip';
 import { imageUrl } from '@/components/poster';
 import { ErrorState, LoadingState } from '@/components/screen-state';
 import { radius, spacing } from '@/constants/theme';
+import { useManySaves } from '@/hooks/use-many-saves';
 import { useWellKnown } from '@/hooks/use-media';
 import { useT } from '@/hooks/use-t';
 import { useTheme } from '@/hooks/use-theme';
-import { markTitle, unmarkTitle, useManySaves } from '@/hooks/use-tracking';
+import { markTitle, unmarkTitle } from '@/hooks/use-tracking';
 import { getErrorMessage } from '@/lib/http';
 import type { TmdbSearchResult } from '@/types';
 

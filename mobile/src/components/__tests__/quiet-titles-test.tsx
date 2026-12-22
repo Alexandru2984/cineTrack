@@ -10,11 +10,13 @@ jest.mock('@/hooks/use-t', () => ({
   useT: () => (key: string, params?: Record<string, unknown>) =>
     params ? `${key}:${JSON.stringify(params)}` : key,
 }));
+jest.mock('@/hooks/use-many-saves', () => ({
+  useManySaves: () => ({ saving: (save: unknown) => save, refresh: mockRefresh }),
+}));
 jest.mock('@/hooks/use-tracking', () => ({
   answerQuiet: jest.fn(),
   takeBackQuiet: jest.fn(),
   useQuietTitles: jest.fn(),
-  useManySaves: () => ({ saving: (save: unknown) => save, refresh: mockRefresh }),
 }));
 jest.mock('@/lib/http', () => ({ getErrorMessage: (_: unknown, fallback: string) => fallback }));
 jest.mock('@/components/poster', () => ({ Poster: () => null }));

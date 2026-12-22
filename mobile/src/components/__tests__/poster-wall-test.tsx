@@ -9,10 +9,12 @@ jest.mock('@/hooks/use-t', () => ({
     params ? `${key}:${JSON.stringify(params)}` : key,
 }));
 jest.mock('@/hooks/use-media', () => ({ useWellKnown: jest.fn() }));
+jest.mock('@/hooks/use-many-saves', () => ({
+  useManySaves: () => ({ saving: (save: unknown) => save, refresh: jest.fn() }),
+}));
 jest.mock('@/hooks/use-tracking', () => ({
   markTitle: jest.fn(),
   unmarkTitle: jest.fn(),
-  useManySaves: () => ({ saving: (save: unknown) => save, refresh: jest.fn() }),
 }));
 jest.mock('@/lib/http', () => ({ getErrorMessage: (_: unknown, fallback: string) => fallback }));
 jest.mock('@/components/poster', () => ({ imageUrl: (path: string | null) => path }));
