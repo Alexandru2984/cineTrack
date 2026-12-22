@@ -16710,6 +16710,466 @@ async fn dismissing_a_recommendation_hides_it_and_cools_its_genre() {
 
 /// "What do I watch tonight?" suggests what the member could put on now, out of
 /// their own list, and nothing else.
+#[actix_web::test]
+#[ignore = "requires test DB"]
+async fn what_was_seen_before_has_no_day() {
+    use actix_web::http::Method;
+
+    let episodes: Vec<_> = (1..=3)
+        .map(|number| {
+            json!({"id": 700 + number, "episode_number": number, "name": format!("E{number}"),
+                   "air_date": if number == 3 { "2099-01-01" } else { "2015-01-01" }, "runtime": 50})
+        })
+        .collect();
+    let (url, server) = spawn_tmdb(vec![(
+        "/tv/692002/season/1",
+        json!({"id": 1, "season_number": 1, "episodes": episodes}),
+    )])
+    .await;
+    let pool = setup_pool().await;
+    clean_db(&pool).await;
+    let mut config = test_config();
+    config.tmdb_base_url = url;
+    let app = actix_test::init_service(create_app_with_config(pool.clone(), config.clone())).await;
+    let (token, _, user_id) =
+        register_user(&app, "seenbefore", "seenbefore@mailbox.dev", "Pass1234").await;
+    let user_id = Uuid::parse_str(&user_id).unwrap();
+    sqlx::query(
+        "INSERT INTO media (tmdb_id, media_type, title, release_date, runtime_minutes, status,
+                            metadata_level, tmdb_cached_at)
+         VALUES (692001, 'movie', 'Old Film', '2010-01-01', 120, 'Released', 'detail', NOW()),
+                (692002, 'tv', 'Old Series', '2015-01-01', NULL, 'Returning Series', 'detail', NOW())",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    // Its episodes were never fetched: nobody opened the season yet.
+    sqlx::query(
+        "INSERT INTO seasons (media_id, season_number, episode_count)
+         SELECT id, 1, 3 FROM media WHERE tmdb_id = 692002",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let call = |method: Method, path: String, body: Option<Value>| {
+        let request = actix_test::TestRequest::default()
+            .method(method)
+            .uri(&path)
+            .insert_header(("Authorization", format!("Bearer {token}")))
+            .peer_addr(peer_addr());
+        match body {
+            Some(body) => request.set_json(body),
+            None => request,
+        }
+        .to_request()
+    };
+    let seen = |tmdb_id: i32, media_type: &str| {
+        json!({"tmdb_id": tmdb_id, "media_type": media_type, "status": "completed",
+               "seen_before": true})
+    };
+
+    let request = json!({"tmdb_id": 692001, "media_type": "movie", "status": "plan_to_watch",
+                         "seen_before": true});
+    let response = actix_test::call_service(
+        &app,
+        call(Method::POST, "/api/tracking".into(), Some(request)),
+    )
+    .await;
+    assert_eq!(response.status(), 400, "only what is finished was seen");
+
+    let film: Value = actix_test::call_and_read_body_json(
+        &app,
+        call(
+            Method::POST,
+            "/api/tracking".into(),
+            Some(seen(692001, "movie")),
+        ),
+    )
+    .await;
+    assert_eq!(film["status"], "completed");
+    assert_eq!(film["completed_at"], Value::Null);
+    let series: Value = actix_test::call_and_read_body_json(
+        &app,
+        call(
+            Method::POST,
+            "/api/tracking".into(),
+            Some(seen(692002, "tv")),
+        ),
+    )
+    .await;
+
+    // Rating it later is not finishing it today.
+    let film_path = format!("/api/tracking/{}", film["id"].as_str().unwrap());
+    let rated: Value = actix_test::call_and_read_body_json(
+        &app,
+        call(Method::PATCH, film_path.clone(), Some(json!({"rating": 9}))),
+    )
+    .await;
+    assert_eq!(rated["rating"], 9);
+    assert_eq!(rated["completed_at"], Value::Null);
+    assert_eq!(rated["started_at"], Value::Null);
+
+    // The series is filled in behind the answer; two aired episodes of three.
+    let episodes_seen = || async {
+        sqlx::query_as::<_, (i64, i64)>(
+            "SELECT COUNT(*) FILTER (WHERE episode_id IS NOT NULL),
+                    COUNT(*) FILTER (WHERE episode_id IS NULL)
+             FROM watch_history history JOIN media ON media.id = history.media_id
+             WHERE history.user_id = $1 AND media.media_type = 'tv' AND NOT date_known",
+        )
+        .bind(user_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    for _ in 0..50 {
+        if episodes_seen().await == (2, 0) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(episodes_seen().await, (2, 0));
+
+    let year = chrono::Datelike::year(&chrono::Utc::now());
+    let get = |path: String| call(Method::GET, path, None);
+    let stats: Value = actix_test::call_and_read_body_json(&app, get("/api/stats/me".into())).await;
+    assert_eq!(stats["total_movies"], 1);
+    assert_eq!(stats["total_shows"], 1);
+    assert_eq!(stats["current_streak"], 0, "nothing was watched today");
+    for path in [
+        format!("/api/stats/me/heatmap?year={year}"),
+        "/api/stats/me/monthly".to_string(),
+        "/api/history".to_string(),
+        "/api/users/me/feed".to_string(),
+    ] {
+        let body: Value = actix_test::call_and_read_body_json(&app, get(path.clone())).await;
+        assert_eq!(body, json!([]), "{path} is about days");
+    }
+    let up_next: Value =
+        actix_test::call_and_read_body_json(&app, get("/api/calendar/up-next".into())).await;
+    assert_eq!(up_next["items"], json!([]), "it was seen to the end");
+    assert_eq!(up_next["awaiting_catalog"], json!([]));
+
+    // The wrong poster: taken back with everything it said.
+    for entry in [&film, &series] {
+        let path = format!(
+            "/api/tracking/{}?forget=true",
+            entry["id"].as_str().unwrap()
+        );
+        let response = actix_test::call_service(&app, call(Method::DELETE, path, None)).await;
+        assert_eq!(response.status(), 200);
+    }
+    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM watch_history WHERE user_id = $1")
+        .bind(user_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+    server.abort();
+}
+
+/// TMDB can be down when a series is marked as seen. Up next must not offer its
+/// first episode meanwhile, and the hourly job must finish it.
+#[actix_web::test]
+#[ignore = "requires test DB"]
+async fn a_seen_series_waits_for_its_episodes_without_being_offered() {
+    let pool = setup_pool().await;
+    clean_db(&pool).await;
+    let app = actix_test::init_service(create_app(pool.clone())).await;
+    let (token, _, user_id) =
+        register_user(&app, "seenlater", "seenlater@mailbox.dev", "Pass1234").await;
+    let media_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO media (tmdb_id, media_type, title, release_date, metadata_level)
+         VALUES (692003, 'tv', 'Waiting Series', '2015-01-01', 'detail') RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "WITH season AS (
+             INSERT INTO seasons (media_id, season_number, episode_count)
+             VALUES ($1, 1, 1), ($1, 2, 1) RETURNING id, season_number
+         )
+         INSERT INTO episodes (season_id, episode_number, name, air_date)
+         SELECT id, 1, 'Pilot', '2015-01-01' FROM season WHERE season_number = 1",
+    )
+    .bind(media_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO user_media (user_id, media_id, status) VALUES ($1::uuid, $2, 'completed')",
+    )
+    .bind(&user_id)
+    .bind(media_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO watch_history (user_id, media_id, date_known) VALUES ($1::uuid, $2, FALSE)",
+    )
+    .bind(&user_id)
+    .bind(media_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let up_next = || {
+        actix_test::TestRequest::get()
+            .uri("/api/calendar/up-next")
+            .insert_header(("Authorization", format!("Bearer {token}")))
+            .peer_addr(peer_addr())
+            .to_request()
+    };
+    let body: Value = actix_test::call_and_read_body_json(&app, up_next()).await;
+    assert_eq!(body["items"], json!([]));
+    assert_eq!(body["awaiting_catalog"], json!([]));
+
+    let fill = |answers: Vec<(&'static str, Value)>| {
+        let pool = pool.clone();
+        async move {
+            let (url, server) = spawn_tmdb(answers).await;
+            let mut config = test_config();
+            config.tmdb_base_url = url;
+            let outcome = cinetrack::services::seen::fill_in_pending(
+                &pool,
+                &cinetrack::services::tmdb::TmdbService::new(&config),
+                10,
+            )
+            .await
+            .unwrap();
+            server.abort();
+            outcome
+        }
+    };
+    let season = json!({"id": 2, "season_number": 2, "episodes": [
+        {"id": 802, "episode_number": 1, "name": "Return", "air_date": "2016-01-01"}
+    ]});
+    assert_eq!(fill(vec![("/tv/692003/season/2", season)]).await, (1, 0));
+    assert_eq!(fill(vec![]).await, (0, 0), "nothing is left to fill in");
+    let (dated, undated): (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*) FILTER (WHERE date_known),
+                COUNT(*) FILTER (WHERE NOT date_known AND episode_id IS NOT NULL)
+         FROM watch_history WHERE user_id = $1::uuid",
+    )
+    .bind(&user_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((dated, undated), (0, 2));
+    let body: Value = actix_test::call_and_read_body_json(&app, up_next()).await;
+    assert_eq!(body["items"], json!([]));
+}
+
+#[actix_web::test]
+#[ignore = "requires test DB"]
+async fn what_is_left_alone_is_asked_about_once() {
+    use actix_web::http::Method;
+
+    let pool = setup_pool().await;
+    clean_db(&pool).await;
+    let app = actix_test::init_service(create_app(pool.clone())).await;
+    let (token, _, user_id) =
+        register_user(&app, "quietuser", "quiet@mailbox.dev", "Pass1234").await;
+    let (other_token, _, _) =
+        register_user(&app, "quietother", "quietother@mailbox.dev", "Pass1234").await;
+    sqlx::query(
+        r#"INSERT INTO media (tmdb_id, media_type, title, release_date, metadata_level)
+        SELECT id, kind, title, CURRENT_DATE - 900, 'detail'
+        FROM (VALUES
+            (693001, 'tv', 'Left Alone'),
+            (693002, 'tv', 'Watched Last Week'),
+            (693003, 'tv', 'Up To Date'),
+            (693004, 'tv', 'Back With A New Season'),
+            (693005, 'movie', 'Half A Film'),
+            (693006, 'tv', 'Left Alone Longer')
+        ) AS fixture (id, kind, title)"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    // Two episodes each, the second aired when `next_days` says.
+    sqlx::query(
+        r#"WITH season AS (
+            INSERT INTO seasons (media_id, season_number, episode_count)
+            SELECT id, 1, 2 FROM media WHERE media_type = 'tv'
+            RETURNING id, media_id
+        )
+        INSERT INTO episodes (season_id, episode_number, name, air_date)
+        SELECT season.id, number, 'Episode',
+               CURRENT_DATE - CASE WHEN number = 2 AND media.tmdb_id = 693004 THEN 5 ELSE 800 END
+        FROM season
+        JOIN media ON media.id = season.media_id
+        CROSS JOIN generate_series(1, 2) number"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"INSERT INTO user_media (user_id, media_id, status, created_at)
+        SELECT $1::uuid, id, 'watching', NOW() - INTERVAL '500 days' FROM media"#,
+    )
+    .bind(&user_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"INSERT INTO watch_history (user_id, media_id, episode_id, watched_at)
+        SELECT $1::uuid, media.id, episodes.id, NOW() - make_interval(days =>
+            CASE media.tmdb_id WHEN 693002 THEN 7 WHEN 693006 THEN 400 ELSE 90 END)
+        FROM media
+        JOIN seasons ON seasons.media_id = media.id
+        JOIN episodes ON episodes.season_id = seasons.id
+        WHERE episodes.episode_number = 1 OR media.tmdb_id = 693003"#,
+    )
+    .bind(&user_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let call = |token: &str, method: Method, path: String, body: Option<Value>| {
+        let request = actix_test::TestRequest::default()
+            .method(method)
+            .uri(&path)
+            .insert_header(("Authorization", format!("Bearer {token}")))
+            .peer_addr(peer_addr());
+        match body {
+            Some(body) => request.set_json(body),
+            None => request,
+        }
+        .to_request()
+    };
+    let quiet = || call(&token, Method::GET, "/api/tracking/quiet".into(), None);
+    let titles = |body: &Value| -> Vec<String> {
+        body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["title"].as_str().unwrap().to_string())
+            .collect()
+    };
+
+    let body: Value = actix_test::call_and_read_body_json(&app, quiet()).await;
+    // The film was never watched, so it counts from the day it was added.
+    assert_eq!(
+        titles(&body),
+        ["Half A Film", "Left Alone Longer", "Left Alone"]
+    );
+    assert_eq!(body["total"], 3);
+    assert_eq!(body["items"][1]["season_number"], 1);
+    assert_eq!(body["items"][1]["episode_number"], 2);
+    let id = |index: usize| body["items"][index]["id"].as_str().unwrap().to_string();
+
+    let keep = format!("/api/tracking/{}/keep", id(2));
+    let response =
+        actix_test::call_service(&app, call(&other_token, Method::PUT, keep.clone(), None)).await;
+    assert_eq!(response.status(), 404, "somebody else's entry");
+    let response =
+        actix_test::call_service(&app, call(&token, Method::PUT, keep.clone(), None)).await;
+    assert_eq!(response.status(), 204);
+    let paused = json!({"status": "on_hold"});
+    let path = format!("/api/tracking/{}", id(1));
+    let response =
+        actix_test::call_service(&app, call(&token, Method::PATCH, path, Some(paused))).await;
+    assert_eq!(response.status(), 200);
+
+    let after: Value = actix_test::call_and_read_body_json(&app, quiet()).await;
+    assert_eq!(titles(&after), ["Half A Film"]);
+
+    // Paused leaves the queue, unless one of its episodes is asked for.
+    let up_next = || call(&token, Method::GET, "/api/calendar/up-next".into(), None);
+    let queue: Value = actix_test::call_and_read_body_json(&app, up_next()).await;
+    assert!(!titles(&queue).contains(&"Left Alone Longer".to_string()));
+    assert!(titles(&queue).contains(&"Left Alone".to_string()));
+    sqlx::query(
+        "INSERT INTO episode_plans (user_id, episode_id)
+         SELECT $1::uuid, episodes.id
+         FROM episodes JOIN seasons ON seasons.id = episodes.season_id
+         JOIN media ON media.id = seasons.media_id
+         WHERE media.tmdb_id = 693006 AND episodes.episode_number = 2",
+    )
+    .bind(&user_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let queue: Value = actix_test::call_and_read_body_json(&app, up_next()).await;
+    assert_eq!(titles(&queue)[0], "Left Alone Longer");
+
+    let response = actix_test::call_service(&app, call(&token, Method::DELETE, keep, None)).await;
+    assert_eq!(response.status(), 204);
+    let undone: Value = actix_test::call_and_read_body_json(&app, quiet()).await;
+    assert_eq!(titles(&undone), ["Half A Film", "Left Alone"]);
+}
+
+#[actix_web::test]
+#[ignore = "requires test DB"]
+async fn the_wall_mixes_what_everybody_knows_and_leaves_out_the_library() {
+    let title = |id: i32, name: &str| json!({"id": id, "title": name, "poster_path": "/p.jpg"});
+    let page = |results: Vec<Value>| json!({"page": 1, "total_pages": 1, "total_results": results.len(), "results": results});
+    let mut unillustrated = title(5, "No Poster");
+    unillustrated["poster_path"] = Value::Null;
+    let (url, server) = spawn_tmdb(vec![
+        (
+            "/discover/movie",
+            page(vec![
+                title(1, "Film One"),
+                title(2, "Film Two"),
+                unillustrated,
+            ]),
+        ),
+        // The same number as a film is a different title.
+        (
+            "/discover/tv",
+            page(vec![title(1, "Series One"), title(3, "Series Two")]),
+        ),
+    ])
+    .await;
+    let pool = setup_pool().await;
+    clean_db(&pool).await;
+    let mut config = test_config();
+    config.tmdb_base_url = url;
+    let app = actix_test::init_service(create_app_with_config(pool.clone(), config.clone())).await;
+    let (token, _, user_id) = register_user(&app, "walluser", "wall@mailbox.dev", "Pass1234").await;
+    let wall = || {
+        actix_test::TestRequest::get()
+            .uri("/api/media/well-known?language=ro-RO")
+            .insert_header(("Authorization", format!("Bearer {token}")))
+            .peer_addr(peer_addr())
+            .to_request()
+    };
+    let names = |body: &Value| -> Vec<String> {
+        body.as_array()
+            .unwrap()
+            .iter()
+            .map(|title| title["title"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let body: Value = actix_test::call_and_read_body_json(&app, wall()).await;
+    assert_eq!(
+        names(&body),
+        ["Film One", "Series One", "Film Two", "Series Two"]
+    );
+    assert_eq!(body[1]["media_type"], "tv");
+    server.abort();
+
+    sqlx::query(
+        "WITH film AS (
+             INSERT INTO media (tmdb_id, media_type, title) VALUES (1, 'movie', 'Film One')
+             RETURNING id
+         )
+         INSERT INTO user_media (user_id, media_id, status)
+         SELECT $1::uuid, id, 'completed' FROM film",
+    )
+    .bind(&user_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    // From the cache now: TMDB is gone.
+    let body: Value = actix_test::call_and_read_body_json(&app, wall()).await;
+    assert_eq!(names(&body), ["Series One", "Film Two", "Series Two"]);
+}
+
 /// Answers TMDB requests from a table of path prefixes until it is dropped.
 /// What the table does not have is a 404.
 async fn spawn_tmdb(answers: Vec<(&'static str, Value)>) -> (String, tokio::task::JoinHandle<()>) {

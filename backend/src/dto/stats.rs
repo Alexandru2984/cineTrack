@@ -2,6 +2,9 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize)]
 pub struct UserStats {
+    /// Everything on the member's list, whatever its status. The counts below
+    /// leave out what they only mean to watch.
+    pub library_size: i64,
     pub total_movies: i64,
     pub total_shows: i64,
     pub total_episodes: i64,

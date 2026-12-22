@@ -496,6 +496,7 @@ async fn export_account_data(
             'episode_number', e.episode_number,
             'episode_name', e.name,
             'watched_at', wh.watched_at,
+            'date_known', wh.date_known,
             'created_at', wh.created_at
         )
         FROM watch_history wh
@@ -1783,7 +1784,7 @@ async fn get_user_activity(
         JOIN media m ON wh.media_id = m.id
         LEFT JOIN episodes e ON wh.episode_id = e.id
         LEFT JOIN seasons s ON e.season_id = s.id
-        WHERE wh.user_id = $1
+        WHERE wh.user_id = $1 AND wh.date_known
         ORDER BY wh.watched_at DESC, wh.id DESC
         LIMIT $2 OFFSET $3"#,
     )
@@ -1829,6 +1830,7 @@ async fn my_activity_feed(
             SELECT wh.id, wh.user_id, wh.media_id, wh.episode_id, wh.watched_at
             FROM watch_history wh
             WHERE wh.user_id = visible.user_id
+              AND wh.date_known
               AND (
                 $3::timestamptz IS NULL
                 OR (wh.watched_at, wh.id) < ($3::timestamptz, $4::uuid)

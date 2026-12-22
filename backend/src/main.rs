@@ -386,6 +386,15 @@ async fn main() -> std::io::Result<()> {
             backfill.skipped_locked,
         );
 
+        let (filled, unfilled) =
+            cinetrack::services::seen::fill_in_pending(&pool, &tmdb_service, 50)
+                .await
+                .map_err(|error| {
+                    log::error!("Filling in seen series failed: {error}");
+                    std::io::Error::other("filling in seen series failed")
+                })?;
+        log::info!("Seen series filled in: filled={filled} failures={unfilled}");
+
         // Before the pushes too, which announce what it finds.
         let streaming = sync_streaming_availability(&pool, &tmdb_service, options)
             .await

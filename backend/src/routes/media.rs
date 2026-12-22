@@ -29,6 +29,7 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
                 web::delete().to(restore_recommendation),
             )
             .route("/tonight", web::get().to(tonight))
+            .route("/well-known", web::get().to(well_known))
             .route("/streaming-services", web::get().to(streaming_services))
             .route(
                 "/streaming-services/{provider_id}",
@@ -104,7 +105,8 @@ async fn get_episode_detail(
         LEFT JOIN episode_plans plans
           ON plans.episode_id = episodes.id AND plans.user_id = $2
         LEFT JOIN LATERAL (
-            SELECT COUNT(*) AS watch_count, MAX(watched_at) AS last_watched_at
+            SELECT COUNT(*) AS watch_count,
+                MAX(watched_at) FILTER (WHERE date_known) AS last_watched_at
             FROM watch_history
             WHERE user_id = $2 AND episode_id = episodes.id
         ) history ON TRUE
@@ -207,6 +209,32 @@ async fn tonight(
     .await?;
     crate::metrics::record_product_action(crate::metrics::ProductAction::TonightViewed);
     Ok(HttpResponse::Ok().json(response))
+}
+
+/// Without what the member has already dealt with.
+async fn well_known(
+    pool: web::Data<PgPool>,
+    tmdb: web::Data<TmdbService>,
+    req: HttpRequest,
+    query: web::Query<DiscoveryQuery>,
+) -> Result<HttpResponse, AppError> {
+    let user_id = require_auth(&req).await?;
+    query.validate()?;
+    let mut titles = tmdb
+        .get_well_known(pool.get_ref(), query.language.as_deref())
+        .await?;
+    let (films, series) = tokio::try_join!(
+        discovery_service::load_tracked_tmdb_ids(pool.get_ref(), user_id, "movie"),
+        discovery_service::load_tracked_tmdb_ids(pool.get_ref(), user_id, "tv"),
+    )?;
+    titles.retain(|title| {
+        let tracked = match title.media_type.as_deref() {
+            Some("tv") => &series,
+            _ => &films,
+        };
+        !tracked.contains(&title.id)
+    });
+    Ok(HttpResponse::Ok().json(titles))
 }
 
 async fn streaming_services(

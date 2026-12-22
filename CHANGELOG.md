@@ -13,6 +13,12 @@ and release versions follow semantic versioning.
   arrives on one of them you get a notification, under the bell and, with
   release alerts on, on the phone. What was already there when a title is first
   looked up is not announced.
+- A quick start: a new account sees well-known posters and taps the ones it has
+  seen, or wants to see. No dates are asked for, and none are made up: what was
+  marked this way counts in totals and hours, and stays out of the streak, the
+  heatmap, the recap, and the activity feed.
+- "Still watching these?" in the library: titles marked as being watched and
+  untouched for two months, one at a time, to keep, pause, or drop.
 - Complete Romanian and English interfaces across the web and native apps,
   including locale-aware dates, numbers, country names, and accessibility copy.
 - Versioned Terms of Service and Community Guidelines with explicit acceptance
@@ -56,6 +62,9 @@ and release versions follow semantic versioning.
 
 ### Changed
 
+- A paused series no longer appears in Up Next, except for an episode planned
+  by hand.
+- Rating a finished title that has no dates no longer dates it today.
 - Văzute moved to vazute.com. Pages on vazute.micutu.com and www.vazute.com
   redirect there permanently, path and query intact. The old host keeps
   serving the API, so installed Android builds and calendar subscriptions made

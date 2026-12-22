@@ -52,6 +52,7 @@ macro_rules! from_watched {
                 JOIN media m ON m.id = wh.media_id
                 LEFT JOIN episodes e ON e.id = wh.episode_id
                 WHERE wh.user_id = $1
+                  AND wh.date_known
                   AND wh.watched_at >= (($2::date::timestamp - make_interval(mins => $4)) AT TIME ZONE 'UTC')
                   AND wh.watched_at < ((($3::date + 1)::timestamp - make_interval(mins => $4)) AT TIME ZONE 'UTC')
             ),

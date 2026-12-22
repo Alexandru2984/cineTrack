@@ -188,6 +188,7 @@ pub async fn recompute(
             FROM watch_history
             WHERE user_id = $1
               AND episode_id IS NOT NULL
+              AND date_known
               AND ($2::uuid IS NULL OR media_id = $2)
         ),
         marathon_tiers (badge_key, window_hours, threshold) AS (
@@ -225,6 +226,7 @@ pub async fn recompute(
             JOIN media ON media.id = seasons.media_id
             WHERE history.user_id = $1
               AND ($2::uuid IS NULL OR seasons.media_id = $2)
+              AND history.date_known
               AND episodes.air_date IS NOT NULL
               -- Measured from the end of the air date even for a streaming
               -- release, which is out hours earlier. The badges are recomputed
@@ -373,7 +375,7 @@ pub async fn family_standings(
                     RANGE BETWEEN INTERVAL '48 hours' PRECEDING AND CURRENT ROW
                 ) AS in_48h
             FROM watch_history
-            WHERE user_id = $1 AND episode_id IS NOT NULL
+            WHERE user_id = $1 AND episode_id IS NOT NULL AND date_known
         ),
         prompt AS (
             SELECT seasons.media_id, COUNT(*) AS total
@@ -382,6 +384,7 @@ pub async fn family_standings(
             JOIN seasons ON seasons.id = episodes.season_id
             JOIN media ON media.id = seasons.media_id
             WHERE history.user_id = $1
+              AND history.date_known
               AND episodes.air_date IS NOT NULL
               -- The same window as the same-day badges above, for the same reason.
               AND history.watched_at

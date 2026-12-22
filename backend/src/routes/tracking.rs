@@ -11,8 +11,8 @@ use crate::errors::AppError;
 use crate::middleware::auth::require_auth;
 use crate::routes::hubs::genre_by_id;
 use crate::routes::title_pages::Language;
-use crate::services::quota;
 use crate::services::tmdb::TmdbService;
+use crate::services::{quiet, quota, seen};
 
 pub fn configure(cfg: &mut web::ServiceConfig) {
     cfg.service(
@@ -22,6 +22,9 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
             .route("/export", web::get().to(export_tracking))
             .route("", web::post().to(create_tracking))
             .route("/lookup", web::post().to(lookup_tracking))
+            .route("/quiet", web::get().to(quiet_tracking))
+            .route("/{id}/keep", web::put().to(keep_tracking))
+            .route("/{id}/keep", web::delete().to(unkeep_tracking))
             .route("/{id}", web::patch().to(update_tracking))
             .route("/{id}", web::delete().to(delete_tracking)),
     );
@@ -651,6 +654,11 @@ async fn create_tracking(
     let user_id = require_auth(&req).await?;
     body.validate()?;
     let data = body.into_inner();
+    if data.seen_before && data.status != "completed" {
+        return Err(AppError::BadRequest(
+            "seen_before requires completed status".to_string(),
+        ));
+    }
 
     // Reject obviously full libraries before an upstream lookup can populate
     // the shared TMDB cache. The transaction below repeats this atomically.
@@ -698,27 +706,52 @@ async fn create_tracking(
     let user_media = sqlx::query_as::<_, crate::models::UserMedia>(
         r#"INSERT INTO user_media (user_id, media_id, status, started_at, completed_at)
         VALUES ($1, $2, $3,
-            CASE WHEN $3 IN ('watching', 'completed') THEN CURRENT_DATE END,
-            CASE WHEN $3 = 'completed' THEN CURRENT_DATE END
+            CASE WHEN $3 IN ('watching', 'completed') AND NOT $4 THEN CURRENT_DATE END,
+            CASE WHEN $3 = 'completed' AND NOT $4 THEN CURRENT_DATE END
         )
         ON CONFLICT (user_id, media_id) DO UPDATE SET status = $3, updated_at = NOW(),
-            started_at = COALESCE(user_media.started_at, CASE WHEN $3 IN ('watching', 'completed') THEN CURRENT_DATE END),
+            started_at = COALESCE(user_media.started_at, CASE WHEN $3 IN ('watching', 'completed') AND NOT $4 THEN CURRENT_DATE END),
             completed_at = CASE
-                WHEN $3 = 'completed' THEN COALESCE(user_media.completed_at, CURRENT_DATE)
+                WHEN $3 = 'completed'
+                    THEN COALESCE(user_media.completed_at, CASE WHEN NOT $4 THEN CURRENT_DATE END)
                 ELSE NULL
+            END,
+            kept_at = CASE
+                WHEN $3 = 'watching' AND user_media.status <> 'watching' THEN NOW()
+                ELSE user_media.kept_at
             END
         RETURNING *"#
     )
     .bind(user_id)
     .bind(media.id)
     .bind(&data.status)
+    .bind(data.seen_before)
     .fetch_one(&mut *tx)
     .await?;
 
     if data.status == "completed" && previous_status.as_deref() != Some("completed") {
-        record_completion_history(&mut tx, user_id, media.id, &media.media_type).await?;
+        record_completion_history(
+            &mut tx,
+            user_id,
+            media.id,
+            &media.media_type,
+            data.seen_before,
+        )
+        .await?;
     }
     tx.commit().await?;
+
+    if data.seen_before && media.media_type == "tv" {
+        // The hourly job finishes it if this does not.
+        let media_id = media.id;
+        actix_web::rt::spawn(async move {
+            if let Err(error) =
+                seen::fill_in(pool.get_ref(), tmdb.get_ref(), user_id, media_id).await
+            {
+                log::warn!("seen series could not be filled in media_id={media_id}: {error}");
+            }
+        });
+    }
 
     Ok(HttpResponse::Created().json(TrackingResponse {
         id: user_media.id,
@@ -775,12 +808,19 @@ async fn update_tracking(
         ));
     }
 
-    let effective_started_at = data
-        .started_at
-        .or(current.started_at)
-        .or_else(|| matches!(effective_status.as_str(), "watching" | "completed").then_some(today));
+    // A date is made up only when the status changes to one that has it. A
+    // rating given to something seen years ago does not mean it was seen today.
+    let changing = current.status != effective_status;
+    let effective_started_at = data.started_at.or(current.started_at).or_else(|| {
+        (changing && matches!(effective_status.as_str(), "watching" | "completed")).then_some(today)
+    });
     let effective_completed_at = (effective_status == "completed")
-        .then(|| data.completed_at.or(current.completed_at).unwrap_or(today));
+        .then(|| {
+            data.completed_at
+                .or(current.completed_at)
+                .or(changing.then_some(today))
+        })
+        .flatten();
 
     if let (Some(started_at), Some(completed_at)) = (effective_started_at, effective_completed_at) {
         if completed_at < started_at {
@@ -803,6 +843,7 @@ async fn update_tracking(
             is_favorite = COALESCE($8, is_favorite),
             started_at = $9,
             completed_at = $10,
+            kept_at = CASE WHEN $3 = 'watching' AND status <> 'watching' THEN NOW() ELSE kept_at END,
             updated_at = NOW()
         WHERE id = $1 AND user_id = $2
         RETURNING *"#,
@@ -827,7 +868,7 @@ async fn update_tracking(
         .await?;
 
     if entering_completed {
-        record_completion_history(&mut tx, user_id, media.id, &media.media_type).await?;
+        record_completion_history(&mut tx, user_id, media.id, &media.media_type, false).await?;
     }
     tx.commit().await?;
 
@@ -867,6 +908,7 @@ async fn record_completion_history(
     user_id: Uuid,
     media_id: Uuid,
     media_type: &str,
+    seen_before: bool,
 ) -> Result<(), AppError> {
     let history_count = quota::lock_and_count_history(tx, user_id).await?;
 
@@ -884,11 +926,30 @@ async fn record_completion_history(
         quota::ensure_history_capacity(history_count, if already_recorded { 0 } else { 1 })?;
 
         sqlx::query(
-            r#"INSERT INTO watch_history (user_id, media_id, watched_at)
-            SELECT $1, $2, NOW()
+            r#"INSERT INTO watch_history (user_id, media_id, watched_at, date_known)
+            SELECT $1, $2, NOW(), NOT $3
             WHERE NOT EXISTS (
                 SELECT 1 FROM watch_history
                 WHERE user_id = $1 AND media_id = $2 AND episode_id IS NULL
+            )"#,
+        )
+        .bind(user_id)
+        .bind(media_id)
+        .bind(seen_before)
+        .execute(&mut **tx)
+        .await?;
+        return Ok(());
+    }
+
+    if seen_before {
+        quota::ensure_history_capacity(history_count, 1)?;
+        // One row for all of it; `seen::fill_in` turns it into episodes.
+        sqlx::query(
+            r#"INSERT INTO watch_history (user_id, media_id, date_known)
+            SELECT $1, $2, FALSE
+            WHERE NOT EXISTS (
+                SELECT 1 FROM watch_history
+                WHERE user_id = $1 AND media_id = $2 AND episode_id IS NULL AND NOT date_known
             )"#,
         )
         .bind(user_id)
@@ -977,24 +1038,68 @@ async fn record_completion_history(
     Ok(())
 }
 
+async fn quiet_tracking(
+    pool: web::Data<PgPool>,
+    req: HttpRequest,
+    query: web::Query<QuietQuery>,
+) -> Result<HttpResponse, AppError> {
+    let user_id = require_auth(&req).await?;
+    query.validate()?;
+    let response = quiet::load_quiet(pool.get_ref(), user_id, query.language.as_deref()).await?;
+    Ok(HttpResponse::Ok().json(response))
+}
+
+async fn keep_tracking(
+    pool: web::Data<PgPool>,
+    req: HttpRequest,
+    path: web::Path<Uuid>,
+) -> Result<HttpResponse, AppError> {
+    let user_id = require_auth(&req).await?;
+    quiet::keep(pool.get_ref(), user_id, path.into_inner(), Some(Utc::now())).await?;
+    Ok(HttpResponse::NoContent().finish())
+}
+
+async fn unkeep_tracking(
+    pool: web::Data<PgPool>,
+    req: HttpRequest,
+    path: web::Path<Uuid>,
+) -> Result<HttpResponse, AppError> {
+    let user_id = require_auth(&req).await?;
+    quiet::keep(pool.get_ref(), user_id, path.into_inner(), None).await?;
+    Ok(HttpResponse::NoContent().finish())
+}
+
 async fn delete_tracking(
     pool: web::Data<PgPool>,
     req: HttpRequest,
     path: web::Path<Uuid>,
+    query: web::Query<DeleteTrackingQuery>,
 ) -> Result<HttpResponse, AppError> {
     let user_id = require_auth(&req).await?;
     let tracking_id = path.into_inner();
 
     let mut tx = pool.begin().await?;
     quota::lock_tracking_writes(&mut tx, user_id).await?;
-    let result = sqlx::query("DELETE FROM user_media WHERE id = $1 AND user_id = $2")
-        .bind(tracking_id)
+    let media_id = sqlx::query_scalar::<_, Uuid>(
+        "DELETE FROM user_media WHERE id = $1 AND user_id = $2 RETURNING media_id",
+    )
+    .bind(tracking_id)
+    .bind(user_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Tracking entry not found".to_string()))?;
+
+    if query.forget {
+        // The same lock `seen::fill_in` writes under, so it cannot add
+        // episodes to what is being taken back.
+        quota::lock_history_writes(&mut tx, user_id).await?;
+        sqlx::query(
+            "DELETE FROM watch_history WHERE user_id = $1 AND media_id = $2 AND NOT date_known",
+        )
         .bind(user_id)
+        .bind(media_id)
         .execute(&mut *tx)
         .await?;
-
-    if result.rows_affected() == 0 {
-        return Err(AppError::NotFound("Tracking entry not found".to_string()));
     }
     tx.commit().await?;
 

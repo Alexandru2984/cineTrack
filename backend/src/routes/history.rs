@@ -110,7 +110,7 @@ async fn list_history(
         JOIN media m ON wh.media_id = m.id
         LEFT JOIN episodes e ON wh.episode_id = e.id
         LEFT JOIN seasons s ON e.season_id = s.id
-        WHERE wh.user_id = $1
+        WHERE wh.user_id = $1 AND wh.date_known
         ORDER BY wh.watched_at DESC, wh.id DESC
         LIMIT $2 OFFSET $3"#,
     )
