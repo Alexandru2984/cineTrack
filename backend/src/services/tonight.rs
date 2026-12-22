@@ -9,16 +9,17 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::Value;
-use sqlx::{FromRow, PgPool};
+use sqlx::{types::Json, FromRow, PgPool};
 use uuid::Uuid;
 
 use crate::dto::media::{
     TonightGenre, TonightNextEpisode, TonightPick, TonightReason, TonightResponse,
+    WatchProviderEntry,
 };
 use crate::routes::calendar::up_next_ctes;
 use crate::routes::hubs::genre_by_id;
 use crate::routes::title_pages::Language;
-use crate::services::catalog;
+use crate::services::{catalog, streaming};
 
 /// Ten rounds of three. The client shows them a round at a time, so "others"
 /// needs no request and no list of what was already shown.
@@ -66,6 +67,7 @@ struct Candidate {
     season_number: Option<i32>,
     episode_number: Option<i32>,
     last_watched_at: Option<DateTime<Utc>>,
+    services: Option<Json<Vec<WatchProviderEntry>>>,
 }
 
 impl Candidate {
@@ -150,6 +152,7 @@ async fn load_candidates(
     pool: &PgPool,
     user_id: Uuid,
     filter: &TonightFilter<'_>,
+    country_code: &str,
 ) -> Result<Vec<Candidate>, sqlx::Error> {
     let (language_code, region_code) = catalog::locale_parts(filter.language);
     sqlx::query_as::<_, Candidate>(concat!(
@@ -170,7 +173,23 @@ async fn load_candidates(
                 AS runtime_minutes,
             next_ids.season_number,
             next_ids.episode_number,
-            next_ids.last_watched_at
+            next_ids.last_watched_at,
+            (
+                SELECT JSONB_AGG(
+                    JSONB_BUILD_OBJECT(
+                        'provider_id', streaming.provider_id,
+                        'name', streaming.provider_name,
+                        'logo_path', streaming.logo_path
+                    ) ORDER BY mine.added_at, mine.provider_id
+                )
+                FROM user_streaming_services mine
+                JOIN media_availability streaming
+                  ON streaming.provider_id = mine.provider_id
+                 AND streaming.available
+                WHERE mine.user_id = $1
+                  AND streaming.media_id = m.id
+                  AND streaming.country_code = $6
+            ) AS services
         FROM user_media tracked
         JOIN media m ON m.id = tracked.media_id
         LEFT JOIN progress ON progress.media_id = m.id
@@ -227,6 +246,7 @@ async fn load_candidates(
     .bind(filter.media_type)
     .bind(language_code)
     .bind(region_code)
+    .bind(country_code)
     .fetch_all(pool)
     .await
 }
@@ -297,6 +317,9 @@ fn reason(
 /// Ranks the candidates and deals them out: a film, a series to start, a series
 /// to go on with, and again. Three suggestions are only a choice when they
 /// differ, and the best three by score are usually three of a kind.
+///
+/// Of each kind, what is on the member's own services comes before the rest,
+/// however good the rest is: it is the evening that is being filled.
 fn choose(
     candidates: Vec<Candidate>,
     taste: &HashMap<String, f64>,
@@ -346,8 +369,11 @@ fn choose(
         .collect();
     scored.sort_by(|left, right| {
         right
-            .0
-            .total_cmp(&left.0)
+            .2
+            .services
+            .is_some()
+            .cmp(&left.2.services.is_some())
+            .then_with(|| right.0.total_cmp(&left.0))
             .then_with(|| left.2.media_id.cmp(&right.2.media_id))
     });
 
@@ -379,6 +405,7 @@ fn choose(
                     vote_average: candidate.vote_average.filter(|vote| *vote > 0.0),
                     added_at: candidate.added_at,
                     reason,
+                    services: candidate.services.map_or_else(Vec::new, |Json(list)| list),
                 });
             }
         }
@@ -402,7 +429,11 @@ fn choose(
         position <= MAX_GENRES || Some(entry.key.as_str()) == genre
     });
 
-    TonightResponse { picks, genres }
+    TonightResponse {
+        picks,
+        genres,
+        has_services: false,
+    }
 }
 
 pub async fn load_tonight(
@@ -410,17 +441,26 @@ pub async fn load_tonight(
     user_id: Uuid,
     filter: TonightFilter<'_>,
 ) -> Result<TonightResponse, sqlx::Error> {
-    let (taste, candidates) = tokio::try_join!(
+    let country_code = streaming::country(pool, user_id).await?;
+    let (taste, candidates, has_services) = tokio::try_join!(
         load_taste(pool, user_id),
-        load_candidates(pool, user_id, &filter)
+        load_candidates(pool, user_id, &filter, &country_code),
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM user_streaming_services WHERE user_id = $1)"
+        )
+        .bind(user_id)
+        .fetch_one(pool),
     )?;
-    Ok(choose(
-        candidates,
-        &taste,
-        filter.genre,
-        Language::from_tag(filter.language),
-        Utc::now(),
-    ))
+    Ok(TonightResponse {
+        has_services,
+        ..choose(
+            candidates,
+            &taste,
+            filter.genre,
+            Language::from_tag(filter.language),
+            Utc::now(),
+        )
+    })
 }
 
 #[cfg(test)]
@@ -449,6 +489,7 @@ mod tests {
             season_number: None,
             episode_number: None,
             last_watched_at: None,
+            services: None,
         }
     }
 

@@ -1004,14 +1004,7 @@ impl TmdbService {
             }
         }
 
-        let request = self.authed(self.client.get(format!(
-            "{}/{}/{}/watch/providers",
-            self.base_url, media_type, tmdb_id
-        )));
-        match self
-            .send_api::<TmdbWatchProvidersResponse>("watch_providers", request)
-            .await
-        {
+        match self.fetch_watch_providers(media_type, tmdb_id).await {
             Ok(response) => {
                 if let Err(error) = Self::store_provider_response(
                     pool,
@@ -1035,6 +1028,91 @@ impl TmdbService {
                 None => Err(error),
             },
         }
+    }
+
+    /// The same, straight from TMDB and not cached: the daily check reads
+    /// hundreds of titles, and their every-country payloads would push what
+    /// people actually open out of the cache.
+    pub async fn fetch_watch_providers(
+        &self,
+        media_type: &str,
+        tmdb_id: i32,
+    ) -> Result<TmdbWatchProvidersResponse, AppError> {
+        let request = self.authed(self.client.get(format!(
+            "{}/{}/{}/watch/providers",
+            self.base_url, media_type, tmdb_id
+        )));
+        self.send_api("watch_providers", request).await
+    }
+
+    /// The services that exist in a country, for films and series together, in
+    /// the country's own order.
+    pub async fn get_region_services(
+        &self,
+        pool: &PgPool,
+        region: &str,
+    ) -> Result<Vec<WatchProviderEntry>, AppError> {
+        let cache_key = Self::provider_cache_key("region_services", &[region]);
+        let cached =
+            Self::load_provider_response::<Vec<WatchProviderEntry>>(pool, &cache_key).await?;
+        if let Some(cached) = &cached {
+            if cached.expires_at >= Utc::now() {
+                return Ok(cached.value.clone());
+            }
+        }
+
+        let list = |media_type: &str| {
+            self.authed(
+                self.client
+                    .get(format!("{}/watch/providers/{media_type}", self.base_url))
+                    .query(&[("watch_region", region)]),
+            )
+        };
+        let answers = tokio::try_join!(
+            self.send_api::<TmdbRegionServicesResponse>("region_services", list("movie")),
+            self.send_api::<TmdbRegionServicesResponse>("region_services", list("tv")),
+        );
+        let (movies, shows) = match (answers, cached) {
+            (Ok(answers), _) => answers,
+            (Err(error), Some(cached)) => {
+                log::warn!("region services fetch failed, serving stale cache: {error}");
+                return Ok(cached.value);
+            }
+            (Err(error), None) => return Err(error),
+        };
+
+        let mut services: Vec<_> = movies.results.into_iter().chain(shows.results).collect();
+        services.sort_by_key(|service| {
+            service
+                .display_priorities
+                .get(region)
+                .copied()
+                .unwrap_or(service.provider.display_priority)
+        });
+        let mut seen = std::collections::HashSet::new();
+        let services: Vec<_> = services
+            .into_iter()
+            .map(|service| service.provider)
+            .filter(|provider| seen.insert(provider.provider_id))
+            .map(|provider| WatchProviderEntry {
+                provider_id: provider.provider_id,
+                name: provider.provider_name,
+                logo_path: provider.logo_path,
+            })
+            .collect();
+        if let Err(error) = Self::store_provider_response(
+            pool,
+            &cache_key,
+            "watch/providers/list",
+            &services,
+            chrono::Duration::days(1),
+            chrono::Duration::days(30),
+        )
+        .await
+        {
+            log::warn!("region services cache store failed: {error}");
+        }
+        Ok(services)
     }
 
     /// Map an external id (TVDB/IMDB) to TMDB via `/find`. `source` is e.g.

@@ -28,6 +28,7 @@ pub mod revocation;
 pub mod security_activity;
 pub mod share_card;
 pub mod storage;
+pub mod streaming;
 pub mod title_card;
 pub mod tmdb;
 pub mod tonight;

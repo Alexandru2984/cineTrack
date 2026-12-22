@@ -17,6 +17,7 @@ use cinetrack::{
     services::password_breach::BreachChecker,
     services::push::{dispatch_release_pushes, ExpoPushService},
     services::release_schedule::{sync_tracked_release_schedules, ReleaseScheduleOptions},
+    services::streaming::sync_streaming_availability,
     services::tmdb::TmdbService,
     utils::password,
 };
@@ -385,6 +386,22 @@ async fn main() -> std::io::Result<()> {
             backfill.skipped_locked,
         );
 
+        // Before the pushes too, which announce what it finds.
+        let streaming = sync_streaming_availability(&pool, &tmdb_service, options)
+            .await
+            .map_err(|error| {
+                log::error!("Streaming availability sync failed: {error}");
+                std::io::Error::other("streaming availability sync failed")
+            })?;
+        log::info!(
+            "Streaming availability sync complete: selected={} checked={} notified={} failures={} locked={}",
+            streaming.selected,
+            streaming.checked,
+            streaming.notified,
+            streaming.failures,
+            streaming.skipped_locked,
+        );
+
         let push_summary = dispatch_release_pushes(&pool, &ExpoPushService::new(&config))
             .await
             .map_err(|error| {
@@ -405,6 +422,11 @@ async fn main() -> std::io::Result<()> {
         if summary.stopped_early {
             return Err(std::io::Error::other(
                 "release schedule sync stopped after a provider failure",
+            ));
+        }
+        if streaming.stopped_early {
+            return Err(std::io::Error::other(
+                "streaming availability sync stopped after a provider failure",
             ));
         }
         return Ok(());

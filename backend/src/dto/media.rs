@@ -107,6 +107,8 @@ pub struct TonightResponse {
     pub picks: Vec<TonightPick>,
     /// What the list can be narrowed to, whatever it is narrowed to now.
     pub genres: Vec<TonightGenre>,
+    /// Whether the member said which services they have.
+    pub has_services: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -123,6 +125,8 @@ pub struct TonightPick {
     pub added_at: DateTime<Utc>,
     pub next_episode: Option<TonightNextEpisode>,
     pub reason: TonightReason,
+    /// Those of the member's own services it can be started on now.
+    pub services: Vec<WatchProviderEntry>,
 }
 
 #[derive(Debug, Serialize)]
@@ -536,7 +540,7 @@ pub struct WatchProvidersQuery {
     pub region: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WatchProviderEntry {
     pub provider_id: i32,
     pub name: String,
@@ -553,6 +557,36 @@ pub struct WatchProvidersResponse {
     pub stream: Vec<WatchProviderEntry>,
     pub rent: Vec<WatchProviderEntry>,
     pub buy: Vec<WatchProviderEntry>,
+}
+
+/// TMDB's list of the services that exist in a country.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct TmdbRegionServicesResponse {
+    #[serde(default)]
+    pub results: Vec<TmdbRegionService>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TmdbRegionService {
+    #[serde(flatten)]
+    pub provider: TmdbWatchProvider,
+    #[serde(default)]
+    pub display_priorities: std::collections::HashMap<String, i32>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct StreamingService {
+    #[serde(flatten)]
+    pub service: WatchProviderEntry,
+    /// Shown straight away; the rest are behind "show all".
+    pub well_known: bool,
+    pub selected: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct StreamingServicesResponse {
+    pub region: String,
+    pub services: Vec<StreamingService>,
 }
 
 fn trusted_watch_provider_link(link: Option<String>) -> Option<String> {

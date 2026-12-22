@@ -10,6 +10,7 @@ use crate::middleware::auth::require_auth;
 use crate::services::ical::{build_calendar, FeedEvent};
 use crate::services::quota;
 use crate::services::security_activity::{self, SecurityActivityKind};
+use crate::services::streaming::country;
 use crate::utils::calendar_feed;
 
 /// How far ahead the subscribable feed looks, and a cap on entries so a huge
@@ -430,7 +431,7 @@ async fn upcoming_releases(
 ) -> Result<HttpResponse, AppError> {
     let user_id = require_auth(&req).await?;
     let params = query.resolve()?;
-    let country_code = calendar_country(pool.get_ref(), user_id).await?;
+    let country_code = country(pool.get_ref(), user_id).await?;
     let cutoff = params.today + chrono::Duration::days(i64::from(params.days));
     let (after_date, after_kind, after_key) = params
         .cursor
@@ -637,7 +638,7 @@ async fn get_preferences(
 ) -> Result<HttpResponse, AppError> {
     let user_id = require_auth(&req).await?;
     Ok(HttpResponse::Ok().json(CalendarPreferences {
-        country_code: calendar_country(pool.get_ref(), user_id).await?,
+        country_code: country(pool.get_ref(), user_id).await?,
     }))
 }
 
@@ -660,15 +661,6 @@ async fn update_preferences(
     .execute(pool.get_ref())
     .await?;
     Ok(HttpResponse::Ok().json(CalendarPreferences { country_code }))
-}
-
-async fn calendar_country(pool: &PgPool, user_id: Uuid) -> Result<String, AppError> {
-    Ok(sqlx::query_scalar::<_, String>(
-        "SELECT COALESCE((SELECT country_code FROM user_calendar_preferences WHERE user_id = $1), 'RO')",
-    )
-    .bind(user_id)
-    .fetch_one(pool)
-    .await?)
 }
 
 #[derive(sqlx::FromRow)]

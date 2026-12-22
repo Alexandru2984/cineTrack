@@ -10,6 +10,8 @@ use crate::models::{Episode, Media, Season};
 use crate::routes::cards;
 use crate::services::catalog;
 use crate::services::discovery as discovery_service;
+use crate::services::release_schedule::ReleaseScheduleOptions;
+use crate::services::streaming;
 use crate::services::tmdb::TmdbService;
 use crate::services::tonight::{load_tonight, TonightFilter};
 
@@ -27,6 +29,15 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
                 web::delete().to(restore_recommendation),
             )
             .route("/tonight", web::get().to(tonight))
+            .route("/streaming-services", web::get().to(streaming_services))
+            .route(
+                "/streaming-services/{provider_id}",
+                web::put().to(add_streaming_service),
+            )
+            .route(
+                "/streaming-services/{provider_id}",
+                web::delete().to(remove_streaming_service),
+            )
             .route("/episodes/{episode_id}", web::get().to(get_episode_detail))
             .route(
                 "/episodes/{episode_id}/card.png",
@@ -196,6 +207,53 @@ async fn tonight(
     .await?;
     crate::metrics::record_product_action(crate::metrics::ProductAction::TonightViewed);
     Ok(HttpResponse::Ok().json(response))
+}
+
+async fn streaming_services(
+    pool: web::Data<PgPool>,
+    tmdb: web::Data<TmdbService>,
+    req: HttpRequest,
+) -> Result<HttpResponse, AppError> {
+    let user_id = require_auth(&req).await?;
+    Ok(HttpResponse::Ok()
+        .json(streaming::list_services(pool.get_ref(), tmdb.get_ref(), user_id).await?))
+}
+
+async fn add_streaming_service(
+    pool: web::Data<PgPool>,
+    tmdb: web::Data<TmdbService>,
+    req: HttpRequest,
+    path: web::Path<String>,
+) -> Result<HttpResponse, AppError> {
+    let user_id = require_auth(&req).await?;
+    let provider_id = parse_tmdb_id(&path)?;
+    streaming::add_service(pool.get_ref(), user_id, provider_id).await?;
+
+    // The hourly job would get to it, but the member is about to look. Only one
+    // run goes on at a time, so ticking five services starts one.
+    actix_web::rt::spawn(async move {
+        let options = ReleaseScheduleOptions {
+            budget: 500,
+            request_delay: std::time::Duration::from_millis(100),
+        };
+        if let Err(error) =
+            streaming::sync_streaming_availability(pool.get_ref(), tmdb.get_ref(), options).await
+        {
+            log::error!("streaming availability after a service was picked failed: {error}");
+        }
+    });
+    Ok(HttpResponse::NoContent().finish())
+}
+
+async fn remove_streaming_service(
+    pool: web::Data<PgPool>,
+    req: HttpRequest,
+    path: web::Path<String>,
+) -> Result<HttpResponse, AppError> {
+    let user_id = require_auth(&req).await?;
+    let provider_id = parse_tmdb_id(&path)?;
+    streaming::remove_service(pool.get_ref(), user_id, provider_id).await?;
+    Ok(HttpResponse::NoContent().finish())
 }
 
 fn parse_tmdb_id(value: &str) -> Result<i32, AppError> {
@@ -456,17 +514,7 @@ async fn get_watch_providers(
     // (default RO), so availability matches where they watch.
     let region = match query.region.as_deref() {
         Some(raw) => normalize_region(raw)?,
-        None => {
-            sqlx::query_scalar::<_, String>(
-                "SELECT COALESCE(
-                (SELECT country_code FROM user_calendar_preferences WHERE user_id = $1),
-                'RO'
-            )",
-            )
-            .bind(user_id)
-            .fetch_one(pool.get_ref())
-            .await?
-        }
+        None => streaming::country(pool.get_ref(), user_id).await?,
     };
 
     let providers = tmdb
