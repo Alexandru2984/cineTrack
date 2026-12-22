@@ -8,9 +8,9 @@ import {
 } from '@/hooks/useNotifications';
 import { getApiErrorMessage } from '@/lib/api';
 import { useT } from '@/hooks/useT';
-import type { SocialNotification } from '@/types';
+import type { AppNotification } from '@/types';
 
-function uniqueNotifications(pages: { items: SocialNotification[] }[] | undefined) {
+function uniqueNotifications(pages: { items: AppNotification[] }[] | undefined) {
   const seen = new Set<string>();
   return (pages ?? []).flatMap((page) =>
     page.items.filter((item) => {

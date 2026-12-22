@@ -78,7 +78,9 @@ export function useTonight(mediaType?: 'movie' | 'tv', genre?: string) {
       return res.data;
     },
     placeholderData: keepPreviousData,
-    staleTime: 10 * 60 * 1000,
+    // Short: right after the services are picked, each minute knows more about
+    // what is on them.
+    staleTime: 60 * 1000,
   });
 }
 

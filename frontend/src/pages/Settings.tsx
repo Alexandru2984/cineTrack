@@ -52,6 +52,7 @@ import { InstallAppCard } from '@/components/InstallAppCard';
 import { CalendarFeedCard } from '@/components/CalendarFeedCard';
 import { BlockedUsersCard } from '@/components/BlockedUsersCard';
 import { LanguageCard } from '@/components/LanguageCard';
+import { StreamingServicesCard } from '@/components/StreamingServicesCard';
 import { DataExportCard } from '@/components/DataExportCard';
 import { Switch } from '@/components/Switch';
 import { useAuthStore } from '@/store/auth';
@@ -1220,7 +1221,9 @@ export default function SettingsPage() {
         ? 'follow-requests'
         : location.hash === '#delete-account'
           ? 'delete-account'
-          : null;
+          : location.hash === '#services'
+            ? 'services'
+            : null;
     if (!targetId) return;
     const frame = requestAnimationFrame(() => {
       const target = document.getElementById(targetId);
@@ -1234,6 +1237,7 @@ export default function SettingsPage() {
     <div className="mx-auto max-w-3xl space-y-6 px-4 py-6 sm:py-8">
       <h1 className="text-2xl font-bold">{t('settings.title')}</h1>
       <LanguageCard />
+      <StreamingServicesCard />
       <ProfilePictureCard />
       <PrivacyCard />
       <InstallAppCard />

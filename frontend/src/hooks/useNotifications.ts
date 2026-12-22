@@ -30,6 +30,7 @@ async function fetchNotifications(
   const response = await api.get<NotificationListResponse>('/notifications', {
     params: {
       limit,
+      titles: true,
       ...(cursor && { before: cursor.before, before_id: cursor.beforeId }),
     },
   });

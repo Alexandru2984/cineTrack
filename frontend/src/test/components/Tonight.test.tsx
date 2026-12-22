@@ -27,6 +27,7 @@ function pick(id: number, extra: Partial<TonightPick> = {}): TonightPick {
     added_at: '2023-03-10T12:00:00Z',
     next_episode: null,
     reason: { kind: 'on_list' },
+    services: [],
     ...extra,
   };
 }
@@ -65,6 +66,7 @@ beforeEach(() => {
       { key: 'anime', name: 'Anime', count: 4 },
       { key: '35', name: 'Comedy', count: 1 },
     ],
+    has_services: true,
   };
   providers = { region: 'RO', link: null, stream: [], rent: [], buy: [] };
   mocks.get.mockImplementation(async (url: string) => ({
@@ -193,7 +195,7 @@ describe('Tonight', () => {
   });
 
   it('tells an empty list from filters that match nothing', async () => {
-    tonight = { picks: [], genres: [] };
+    tonight = { picks: [], genres: [], has_services: true };
     show();
     await open();
     expect(await screen.findByText(/Nothing to pick from yet/)).toBeInTheDocument();
@@ -213,5 +215,29 @@ describe('Tonight', () => {
     await open();
     await userEvent.click(await screen.findByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('Title 1')).toBeInTheDocument();
+  });
+
+  it('says which of their own services a title is on, and does not look further', async () => {
+    tonight.picks = [
+      pick(1, { services: [{ provider_id: 8, name: 'Netflix', logo_path: '/n.jpg' }] }),
+    ];
+    show();
+    await open();
+
+    expect(await screen.findByText('You have it on')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Netflix' })).toBeInTheDocument();
+    expect(mocks.get.mock.calls.some(([url]) => url.includes('watch-providers'))).toBe(false);
+    expect(screen.queryByRole('link', { name: 'Pick your services' })).not.toBeInTheDocument();
+  });
+
+  it('offers to pick services to those who have not', async () => {
+    tonight.has_services = false;
+    show();
+    await open();
+
+    expect(await screen.findByRole('link', { name: 'Pick your services' })).toHaveAttribute(
+      'href',
+      '/settings#services',
+    );
   });
 });
