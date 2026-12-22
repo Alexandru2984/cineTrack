@@ -187,7 +187,13 @@ export function useUpdateTracking() {
       review?: string | null;
       is_favorite?: boolean;
     }) => apiRequest<TrackingItem>(`/tracking/${id}`, { method: 'PATCH', body: data }),
-    onSuccess: () => invalidateTrackingState(queryClient),
+    onSuccess: (_, { rating }) => {
+      void invalidateTrackingState(queryClient);
+      // The members' average is on the same page as the stars that moved it.
+      if (rating !== undefined) {
+        void queryClient.invalidateQueries({ queryKey: ['community-rating'] });
+      }
+    },
   });
 }
 

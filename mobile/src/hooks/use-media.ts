@@ -1,8 +1,9 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocales } from 'expo-localization';
 
 import { apiRequest } from '@/lib/api';
 import { withQuery } from '@/lib/http';
+import { localeTag } from '@/lib/i18n';
 import { mediaLanguageFromLocales } from '@/lib/locale';
 import type {
   EpisodeReaction,
@@ -13,9 +14,11 @@ import type {
   MediaType,
   Season,
   TmdbSearchResponse,
+  TonightResponse,
 } from '@/types';
 import { fetchCommunityRating } from '@/lib/community-rating';
 import { fetchWatchProviders } from '@/lib/watch-providers';
+import { useLocaleStore } from '@/store/locale';
 
 export function usePreferredLanguage() {
   return mediaLanguageFromLocales(useLocales());
@@ -61,15 +64,32 @@ export function useDiscovery() {
 export function useDismissRecommendation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (item: { tmdb_id: number; media_type: string }) => {
+    mutationFn: (item: { tmdb_id: number; media_type: string; restore?: boolean }) => {
       const type = item.media_type === 'tv' ? 'tv' : 'movie';
       return apiRequest<void>(`/media/discovery/dismiss/${type}/${item.tmdb_id}`, {
-        method: 'POST',
+        method: item.restore ? 'DELETE' : 'POST',
       });
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['discovery'] });
     },
+  });
+}
+
+/** Under `discovery`, because everything that changes a member's library or
+ *  history already invalidates that key, and this answers from both. */
+export function useTonight(mediaType?: MediaType, genre?: string) {
+  // The interface's language, not the device's: the genres named in the reasons
+  // sit inside its sentences.
+  const language = localeTag(useLocaleStore((state) => state.locale));
+  return useQuery({
+    queryKey: ['discovery', 'tonight', language, mediaType, genre],
+    queryFn: () =>
+      apiRequest<TonightResponse>(
+        withQuery('/media/tonight', { language, media_type: mediaType, genre }),
+      ),
+    placeholderData: keepPreviousData,
+    staleTime: 10 * 60 * 1000,
   });
 }
 

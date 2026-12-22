@@ -1,4 +1,4 @@
-import { elapsedSince, groupUpNext, isDormant } from '@/lib/up-next';
+import { elapsedLabel, elapsedSince, groupUpNext, isDormant } from '@/lib/up-next';
 import type { UpNextEpisode } from '@/types';
 
 const NOW = new Date('2026-07-21T18:00:00Z').getTime();
@@ -65,5 +65,19 @@ describe('up next grouping', () => {
       unit: 'years',
       count: 3,
     });
+  });
+
+  it('says today and yesterday instead of counting days', () => {
+    const t = (key: string, params?: Record<string, string | number>) =>
+      params ? `${key} ${params.count}` : key;
+    const label = (days: number) => elapsedLabel(t, episode('a', days).last_watched_at, NOW);
+    expect([0, 1, 2, 90, 400, 1100].map(label)).toEqual([
+      'upNext.today',
+      'upNext.yesterday',
+      'upNext.daysAgo 2',
+      'upNext.monthsAgo 3',
+      'upNext.aYearAgo',
+      'upNext.yearsAgo 3',
+    ]);
   });
 });
