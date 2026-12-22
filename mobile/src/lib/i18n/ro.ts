@@ -264,9 +264,9 @@ export const ro: Dictionary = {
     openNotifications: 'Deschide notificările',
     openNotificationsUnread: 'Deschide notificările, {count} necitite',
     onboardingTitle: 'Fă Văzute al tău',
-    onboardingSubtitle: 'Adaugă un prim titlu sau importă-ți istoricul din TV Time.',
+    onboardingSubtitle: 'Adaugă un prim titlu sau adu-ți istoricul din altă aplicație.',
     onboardingSearch: 'Găsește primul tău film sau serial',
-    onboardingImport: 'Importă din TV Time',
+    onboardingImport: 'Importă din altă aplicație',
     onboardingSettings: 'Setează regiunea și alertele de lansare',
     movies: 'Filme',
     shows: 'Seriale',
@@ -961,14 +961,36 @@ export const ro: Dictionary = {
     dateError: 'Folosește o dată reală în format AAAA-LL-ZZ, nu mai târziu de azi.',
     saveError: 'Vizionarea nu a putut fi salvată',
   },
-  importTvtime: {
-    title: 'Importă din TV Time',
-    intro:
+  imports: {
+    title: 'Importă din altă aplicație',
+    intro: 'Adu ce ai văzut deja, ce ai notat și ce ai pus deoparte pentru mai târziu.',
+    from: 'De unde?',
+    openExport: 'Deschide pagina de export de pe {service}',
+    steps_letterboxd:
+      'Exportă-ți datele de acolo. Primești un fișier ZIP; alege-l mai jos așa cum l-ai primit.',
+    steps_imdb:
+      'Exportă notele și lista de urmărit, fiecare de pe pagina ei; fișierele apar pe pagina de export. Alege mai jos fișierele CSV, și împreună dacă vrei.',
+    steps_myanimelist:
+      'Exportă lista de anime de acolo. Primești un fișier care se termină în .xml.gz; alege-l mai jos așa cum l-ai primit.',
+    brings_letterboxd:
+      'Aduce filmele, zilele din jurnal, notele, recenziile, inimioarele și lista de urmărit. Listele făcute de tine rămân acolo.',
+    brings_imdb:
+      'Ce ai notat contează ca văzut, fără dată, iar lista de urmărit intră la „De văzut”. Episoadele notate separat și jocurile sunt sărite.',
+    brings_myanimelist:
+      'Aduce anime-urile cu status, episoade și note, cu sezoanele unui serial puse la un loc. Potrivirea se face cu lista comunității Fribb/anime-lists (ODbL).',
+    nothingReplaced: 'Ce ai deja aici rămâne cum e.',
+    chooseFiles: 'Alege fișierul',
+    chosen: 'Ales: {files}',
+    tvTimeDone: 'Istoricul tău din TV Time e deja aici. Se poate importa o singură dată.',
+    totalWatchlist: 'De văzut',
+    totalRatings: 'Note',
+    totalSkipped: 'Sărite',
+    tvTimeIntro:
       'Exportă-ți datele din TV Time, apoi alege fișierele de mai jos. Procesarea are loc pe Văzute, iar fișierele brute nu sunt păstrate după acceptarea lucrării.',
     offline: 'Conectează-te la internet pentru a importa date.',
     checkingPrevious: 'Se verifică importurile anterioare',
     previousLoadError: 'Importurile anterioare nu au putut fi încărcate',
-    previousFailed: 'Importul anterior a eșuat',
+    previousFailed: 'Importul din {service} a eșuat',
     previousFailedHint: 'Poți alege fișierele și încerca din nou.',
     detailShows: 'Seriale și istoric de vizionare a episoadelor',
     detailMovies: 'Filme și evaluări',
@@ -981,7 +1003,7 @@ export const ro: Dictionary = {
     startError: 'Importul nu a putut fi pornit',
     start: 'Pornește importul',
     inProgress: 'Import în curs',
-    complete: 'Import finalizat',
+    complete: 'Importul din {service} e gata',
     inProgressHint: 'Poți părăsi acest ecran; lucrarea continuă în fundal.',
     completeHint: 'Biblioteca și statisticile tale au fost reîmprospătate.',
     totalShows: 'Seriale',
@@ -1128,7 +1150,7 @@ export const ro: Dictionary = {
     securityEventCalendarFeedDisabled: 'Link de calendar dezactivat',
     securityEventUnknown: 'Securitatea contului a fost actualizată',
     privacyData: 'Confidențialitate și date',
-    importHint: 'Mută-ți biblioteca și istoricul vizionărilor',
+    importHint: 'Din Letterboxd, IMDb, MyAnimeList sau TV Time',
     exportAria: 'Exportă datele contului meu',
     exportData: 'Exportă datele mele',
     exportHint: 'Salvează o copie JSON portabilă',

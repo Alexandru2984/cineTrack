@@ -34,10 +34,14 @@ const totalsSchema = z.object({
   episodes_date_only: z.number().int().nonnegative(),
   rewatches: z.number().int().nonnegative(),
   unresolved: z.array(z.string().max(200)).max(5_000),
+  watchlist: z.number().int().nonnegative().optional(),
+  ratings: z.number().int().nonnegative().optional(),
+  skipped: z.number().int().nonnegative().optional(),
 });
 
 const importJobSchema = z.object({
   id: z.string().uuid(),
+  source: z.enum(['tvtime', 'letterboxd', 'imdb', 'myanimelist']).default('tvtime'),
   status: z.enum(['pending', 'running', 'completed', 'failed']),
   totals: totalsSchema.nullable(),
   error: z.string().max(500).nullable(),
@@ -77,6 +81,35 @@ export async function pickTVTimeImportFile(
   };
 }
 
+/** Whatever the member picks: the server tells the services apart by what is
+ *  inside, and says so when it is none of them. */
+export async function pickImportFiles(): Promise<SelectedImportFile[] | null> {
+  const result = await DocumentPicker.getDocumentAsync({
+    type: '*/*',
+    multiple: true,
+    copyToCacheDirectory: true,
+  });
+  if (result.canceled) return null;
+  if (result.assets.reduce((total, asset) => total + (asset.size ?? 0), 0) > MAX_FILE_BYTES) {
+    throw new ApiError('The selected files must total 16 MB or less', 400);
+  }
+  return result.assets.map((asset) => ({
+    uri: asset.uri,
+    name: asset.name,
+    mimeType: asset.mimeType ?? 'application/octet-stream',
+    size: asset.size ?? null,
+  }));
+}
+
+export async function startFileImport(files: SelectedImportFile[]) {
+  const form = new FormData();
+  for (const { uri, name, mimeType } of files) {
+    form.append('file', { uri, name, type: mimeType } as unknown as Blob);
+  }
+  const payload = await apiFormDataRequest<unknown>('/import/file', form);
+  return z.object({ job_id: z.string().uuid() }).parse(payload);
+}
+
 export function validateTVTimeImportFiles(files: SelectedImportFiles) {
   if (!files.shows && !files.movies) {
     throw new ApiError('Choose shows.json or movies.json to start an import', 400);
@@ -109,12 +142,12 @@ export async function startTVTimeImport(files: SelectedImportFiles) {
   return z.object({ job_id: z.string().uuid() }).parse(payload);
 }
 
-export async function listTVTimeImportJobs(): Promise<ImportJob[]> {
-  const payload = await apiRequest<unknown>('/import/jobs');
+export async function listImportJobs(): Promise<ImportJob[]> {
+  const payload = await apiRequest<unknown>('/import/jobs?all=true');
   return z.array(importJobSchema).max(20).parse(payload) as ImportJob[];
 }
 
-export async function getTVTimeImportJob(jobId: string): Promise<ImportJob> {
+export async function getImportJob(jobId: string): Promise<ImportJob> {
   const payload = await apiRequest<unknown>(`/import/jobs/${jobId}`);
   return importJobSchema.parse(payload) as ImportJob;
 }

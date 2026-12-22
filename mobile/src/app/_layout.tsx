@@ -131,7 +131,7 @@ export default function RootLayout() {
               <Stack.Screen name="people/[username]" options={{ title: t('screens.profile') }} />
               <Stack.Screen name="profile/[username]" options={{ title: t('screens.profile') }} />
               <Stack.Screen name="settings" options={{ title: t('screens.settings') }} />
-              <Stack.Screen name="import-tvtime" options={{ title: t('screens.importData') }} />
+              <Stack.Screen name="import" options={{ title: t('screens.importData') }} />
             </Stack>
           </View>
         </MobileErrorBoundary>

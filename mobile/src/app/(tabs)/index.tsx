@@ -175,7 +175,7 @@ export default function HomeScreen() {
             <OnboardingAction
               icon={UploadCloud}
               label={t('home.onboardingImport')}
-              onPress={() => router.push('/import-tvtime')}
+              onPress={() => router.push('/import')}
             />
             <OnboardingAction
               icon={Settings2}
