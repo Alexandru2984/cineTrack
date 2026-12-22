@@ -15,7 +15,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { episodeCode, formatRuntime, getFormatLocaleTag } from '@/lib/format';
 import { getErrorMessage } from '@/lib/http';
 import { elapsedLabel } from '@/lib/up-next';
-import type { MediaType, TonightPick } from '@/types';
+import type { MediaType, TonightPick, WatchProviderEntry } from '@/types';
 
 const ROUND = 3;
 const MAX_LOGOS = 3;
@@ -51,6 +51,34 @@ function Chip({
   );
 }
 
+function Logos({ providers }: { providers: WatchProviderEntry[] }) {
+  return (
+    <>
+      {providers.slice(0, MAX_LOGOS).map((provider) => {
+        const logo = imageUrl(provider.logo_path, 'w92');
+        return logo ? (
+          <Image
+            key={provider.provider_id}
+            accessible
+            accessibilityLabel={provider.name}
+            source={{ uri: logo }}
+            style={styles.logo}
+          />
+        ) : (
+          <AppText key={provider.provider_id} variant="caption">
+            {provider.name}
+          </AppText>
+        );
+      })}
+      {providers.length > MAX_LOGOS ? (
+        <AppText variant="caption" muted>
+          +{providers.length - MAX_LOGOS}
+        </AppText>
+      ) : null}
+    </>
+  );
+}
+
 /** Where to watch it, small: the title's own page has the whole list. */
 function Providers({ pick }: { pick: TonightPick }) {
   const t = useT();
@@ -74,27 +102,7 @@ function Providers({ pick }: { pick: TonightPick }) {
       <AppText variant="caption" muted>
         {t(data.stream.length > 0 ? 'tonight.streamOn' : 'tonight.payOn')}
       </AppText>
-      {providers.slice(0, MAX_LOGOS).map((provider) => {
-        const logo = imageUrl(provider.logo_path, 'w92');
-        return logo ? (
-          <Image
-            key={provider.provider_id}
-            accessible
-            accessibilityLabel={provider.name}
-            source={{ uri: logo }}
-            style={styles.logo}
-          />
-        ) : (
-          <AppText key={provider.provider_id} variant="caption">
-            {provider.name}
-          </AppText>
-        );
-      })}
-      {providers.length > MAX_LOGOS ? (
-        <AppText variant="caption" muted>
-          +{providers.length - MAX_LOGOS}
-        </AppText>
-      ) : null}
+      <Logos providers={providers} />
     </View>
   );
 }
@@ -153,7 +161,14 @@ function Pick({ pick, onDismiss }: { pick: TonightPick; onDismiss: () => void })
           <AppText variant="caption" numberOfLines={2}>
             {why()}
           </AppText>
-          <Providers pick={pick} />
+          {pick.services.length > 0 ? (
+            <View style={styles.providers}>
+              <AppText variant="caption">{t('tonight.haveOn')}</AppText>
+              <Logos providers={pick.services} />
+            </View>
+          ) : (
+            <Providers pick={pick} />
+          )}
         </View>
       </Pressable>
       <Pressable
@@ -285,6 +300,21 @@ function Picks() {
         </View>
       ) : null}
 
+      {tonight.data?.has_services === false && picks.length > 0 ? (
+        <Pressable
+          accessibilityRole="link"
+          onPress={() => router.push('/settings')}
+          style={({ pressed }) => [styles.pickServices, { opacity: pressed ? 0.6 : 1 }]}
+        >
+          <AppText variant="caption" muted>
+            <AppText variant="caption" style={{ color: theme.primary }}>
+              {t('tonight.pickServices')}
+            </AppText>{' '}
+            {t('tonight.pickServicesWhy')}
+          </AppText>
+        </Pressable>
+      ) : null}
+
       {/* JustWatch attribution is required wherever this data is shown. */}
       {picks.length > 0 ? (
         <Pressable
@@ -372,6 +402,7 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
     marginBottom: -spacing.sm,
   },
+  pickServices: { minHeight: 44, justifyContent: 'center' },
   undo: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   undoCopy: { flex: 1 },
 });

@@ -50,6 +50,7 @@ function pick(id: number, extra: Partial<TonightPick> = {}): TonightPick {
     added_at: '2023-03-10T12:00:00Z',
     next_episode: null,
     reason: { kind: 'on_list' },
+    services: [],
     ...extra,
   };
 }
@@ -58,7 +59,7 @@ const dismiss = jest.fn();
 const refetch = jest.fn();
 const answer = (picks: TonightPick[], extra = {}) =>
   jest.mocked(useTonight).mockReturnValue({
-    data: { picks, genres: [{ key: 'anime', name: 'Anime', count: 2 }] },
+    data: { picks, genres: [{ key: 'anime', name: 'Anime', count: 2 }], has_services: true },
     isError: false,
     isPlaceholderData: false,
     refetch,
@@ -178,4 +179,20 @@ it('can be retried after a failure', async () => {
   expect(screen.getByText('tonight.error')).toBeTruthy();
   await press(/tryAgain|retry/i);
   expect(refetch).toHaveBeenCalled();
+});
+
+it('says which of their own services a title is on, and does not look further', async () => {
+  answer([pick(1, { services: [{ provider_id: 8, name: 'Netflix', logo_path: null }] })]);
+  await open();
+  expect(screen.getByText('tonight.haveOn')).toBeTruthy();
+  expect(screen.getByText('Netflix')).toBeTruthy();
+  expect(useWatchProviders).not.toHaveBeenCalled();
+  expect(screen.queryByText('tonight.pickServices')).toBeNull();
+});
+
+it('offers to pick services to those who have not', async () => {
+  answer([pick(1)], { data: { picks: [pick(1)], genres: [], has_services: false } });
+  await open();
+  await fireEvent.press(screen.getByText('tonight.pickServices'));
+  expect(router.push).toHaveBeenCalledWith('/settings');
 });

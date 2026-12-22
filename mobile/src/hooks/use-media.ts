@@ -89,7 +89,9 @@ export function useTonight(mediaType?: MediaType, genre?: string) {
         withQuery('/media/tonight', { language, media_type: mediaType, genre }),
       ),
     placeholderData: keepPreviousData,
-    staleTime: 10 * 60 * 1000,
+    // Short: right after the services are picked, each minute knows more about
+    // what is on them.
+    staleTime: 60 * 1000,
   });
 }
 

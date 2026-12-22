@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import { Bell, CheckCheck, UserRound } from 'lucide-react-native';
+import { Bell, CheckCheck, MonitorPlay, UserRound } from 'lucide-react-native';
 import { useState } from 'react';
 import {
   ActivityIndicator,
@@ -13,6 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppText } from '@/components/app-text';
+import { imageUrl } from '@/components/poster';
 import { EmptyState, ErrorState, LoadingState } from '@/components/screen-state';
 import { SignedOutRedirect } from '@/components/signed-out-redirect';
 import { radius, spacing } from '@/constants/theme';
@@ -144,18 +145,29 @@ export default function NotificationsScreen() {
         }
         renderItem={({ item }) => {
           const unread = item.read_at === null;
+          const aboutTitle = item.kind === 'now_streaming';
+          const name = aboutTitle ? item.title : item.actor_username;
+          const action = notificationAction(t, item);
+          const picture = aboutTitle ? imageUrl(item.poster_path, 'w185') : item.actor_avatar_url;
           return (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`${item.actor_username} ${notificationAction(t, item.kind)}${
+              accessibilityLabel={`${name} ${action}${
                 unread ? t('notifications.unreadSuffix') : ''
               }`}
               onPress={() => {
                 if (unread) markRead.mutate(item.id);
-                router.push({
-                  pathname: '/profile/[username]',
-                  params: { username: item.actor_username },
-                });
+                if (aboutTitle) {
+                  router.push({
+                    pathname: '/media/[id]',
+                    params: { id: String(item.tmdb_id), type: item.media_type },
+                  });
+                } else {
+                  router.push({
+                    pathname: '/profile/[username]',
+                    params: { username: item.actor_username },
+                  });
+                }
               }}
               style={({ pressed }) => [
                 styles.row,
@@ -166,24 +178,31 @@ export default function NotificationsScreen() {
                 },
               ]}
             >
-              <View style={[styles.avatar, { backgroundColor: theme.surface }]}>
-                {item.actor_avatar_url ? (
-                  // Decorative: the notification text names the person.
+              <View
+                style={[
+                  styles.avatar,
+                  aboutTitle && styles.poster,
+                  { backgroundColor: theme.surface },
+                ]}
+              >
+                {picture ? (
+                  // Decorative: the text names the person or the title.
                   <Image
                     accessible={false}
-                    source={{ uri: item.actor_avatar_url }}
+                    source={{ uri: picture }}
                     contentFit="cover"
                     transition={120}
                     style={styles.avatarImage}
                   />
+                ) : aboutTitle ? (
+                  <MonitorPlay color={theme.mutedText} size={21} />
                 ) : (
                   <UserRound color={theme.mutedText} size={21} />
                 )}
               </View>
               <View style={styles.rowCopy}>
                 <AppText>
-                  <AppText variant="label">{item.actor_username}</AppText>{' '}
-                  <AppText muted>{notificationAction(t, item.kind)}</AppText>
+                  <AppText variant="label">{name}</AppText> <AppText muted>{action}</AppText>
                 </AppText>
                 <AppText variant="caption" muted>
                   {formatDateTime(item.created_at)}
@@ -252,6 +271,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  poster: { height: 64, borderRadius: radius.md },
   avatarImage: {
     width: '100%',
     height: '100%',

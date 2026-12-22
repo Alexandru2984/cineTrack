@@ -30,9 +30,27 @@ function response(
 
 describe('mobile notifications', () => {
   it('formats every supported social event', () => {
-    expect(notificationAction(t, 'follow_request')).toBe('requested to follow you');
-    expect(notificationAction(t, 'follow_accepted')).toBe('accepted your follow request');
-    expect(notificationAction(t, 'new_follower')).toBe('started following you');
+    const action = (kind: SocialNotification['kind']) =>
+      notificationAction(t, { ...first, kind });
+    expect(action('follow_request')).toBe('requested to follow you');
+    expect(action('follow_accepted')).toBe('accepted your follow request');
+    expect(action('new_follower')).toBe('started following you');
+  });
+
+  it('names the service a title arrived on', () => {
+    expect(
+      notificationAction(t, {
+        id: 'notification-9',
+        kind: 'now_streaming',
+        tmdb_id: 438631,
+        media_type: 'movie',
+        title: 'Dune',
+        poster_path: null,
+        service: 'HBO Max',
+        read_at: null,
+        created_at: '2026-12-22T10:00:00Z',
+      }),
+    ).toBe('is now on HBO Max');
   });
 
   it('uses the backend composite cursor and stops at the last page', () => {
