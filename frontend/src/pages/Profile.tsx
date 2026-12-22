@@ -24,6 +24,7 @@ import {
   Clock3,
   LockKeyhole,
   MessageCircle,
+  Popcorn,
   Flag,
   Ban,
   Settings,
@@ -122,6 +123,16 @@ export default function ProfilePage() {
                   >
                     <MessageCircle className="h-4 w-4" aria-hidden="true" />
                     <span className="hidden sm:inline">{t('profile.message')}</span>
+                  </Link>
+                ) : null}
+                {profile.is_following && profile.is_followed_by ? (
+                  <Link
+                    to={`/?with=${encodeURIComponent(profile.username)}`}
+                    className="flex h-9 items-center gap-1.5 rounded-md border border-[hsl(var(--border))] px-3 text-sm font-medium text-[hsl(var(--muted-foreground))] hover:border-[hsl(var(--primary))] hover:text-[hsl(var(--primary))]"
+                    aria-label={t('profile.watchTogetherWith', { username: profile.username })}
+                  >
+                    <Popcorn className="h-4 w-4" aria-hidden="true" />
+                    <span className="hidden sm:inline">{t('profile.watchTogether')}</span>
                   </Link>
                 ) : null}
                 <button

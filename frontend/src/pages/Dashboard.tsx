@@ -14,6 +14,7 @@ import type { TmdbSearchResult, TrackingStatus } from '@/types';
 import CalendarHeatmap from 'react-calendar-heatmap';
 import 'react-calendar-heatmap/dist/styles.css';
 import { useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { Activity, Clock, Film, Flame, RefreshCw, Sparkles, Tv, X } from 'lucide-react';
 
 /** Under this, the posters are still offered. */
@@ -30,6 +31,8 @@ export default function Dashboard() {
     refetch: refetchDiscovery,
   } = useDiscovery();
   const { data: stats } = useMyStats();
+  // From the profile of a friend.
+  const friend = useSearchParams()[0].get('with') ?? undefined;
   const { data: heatmap } = useHeatmap();
   const dismissRecommendation = useDismissRecommendation();
   const {
@@ -89,7 +92,7 @@ export default function Dashboard() {
         </p>
       </div>
 
-      {stats && !hasNothingTracked && <Tonight />}
+      {stats && !hasNothingTracked && <Tonight key={friend} startWith={friend} />}
 
       {offerWall && <PosterWall startOpen={hasNothingTracked} />}
 

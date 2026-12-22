@@ -1,5 +1,5 @@
 import { ChevronDown, Loader2, Popcorn, RefreshCw, X } from 'lucide-react';
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
 import { useDismissRecommendation, useTonight, useWatchProviders } from '@/hooks/useMedia';
@@ -70,7 +70,15 @@ function Providers({ pick }: { pick: TonightPick }) {
   );
 }
 
-function Pick({ pick, onDismiss }: { pick: TonightPick; onDismiss: () => void }) {
+function Pick({
+  pick,
+  friend,
+  onDismiss,
+}: {
+  pick: TonightPick;
+  friend?: string;
+  onDismiss: () => void;
+}) {
   const t = useT();
   const tag = useLocaleTag();
   const { reason, next_episode: next } = pick;
@@ -97,6 +105,10 @@ function Pick({ pick, onDismiss }: { pick: TonightPick; onDismiss: () => void })
             new Date(pick.added_at),
           ),
         });
+      case 'on_both':
+        return t(next ? 'tonight.whySamePlace' : 'tonight.whyBoth');
+      case 'new_to_friend':
+        return t('tonight.whyNewToFriend', { name: friend ?? '' });
     }
   };
 
@@ -139,14 +151,15 @@ function Pick({ pick, onDismiss }: { pick: TonightPick; onDismiss: () => void })
   );
 }
 
-function Picks() {
+function Picks({ startWith }: { startWith?: string }) {
   const t = useT();
   const [mediaType, setMediaType] = useState<'movie' | 'tv'>();
   const [genre, setGenre] = useState<string>();
+  const [friend, setFriend] = useState(startWith);
   const [round, setRound] = useState(0);
   const [dismissed, setDismissed] = useState<TonightPick[]>([]);
   const list = useRef<HTMLUListElement>(null);
-  const tonight = useTonight(mediaType, genre);
+  const tonight = useTonight(mediaType, genre, friend);
   const dismissal = useDismissRecommendation();
 
   const hidden = new Set(dismissed.map((pick) => pick.media_id));
@@ -156,10 +169,21 @@ function Picks() {
   const last = dismissed.at(-1);
   const filtered = mediaType !== undefined || genre !== undefined;
 
+  const friends = tonight.data?.friends ?? [];
+  // First, where a phone shows them, and still there when the answer is that the
+  // two no longer follow each other.
+  const company = startWith
+    ? [startWith, ...friends.filter((name) => name !== startWith)]
+    : friends;
+
   const narrow = (type: typeof mediaType, to: typeof genre) => {
     setMediaType(type);
     setGenre(to);
     setRound(0);
+  };
+  const watchWith = (name?: string) => {
+    setFriend(name);
+    narrow(undefined, undefined);
   };
   const showOthers = () => {
     setRound(start / ROUND + 1);
@@ -181,6 +205,30 @@ function Picks() {
   return (
     <div className="space-y-4 pt-4">
       <div className="space-y-2">
+        {company.length > 0 && (
+          <div
+            role="group"
+            aria-label={t('tonight.withAria')}
+            className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0"
+          >
+            {[undefined, ...company].map((name) => (
+              <button
+                key={name ?? ''}
+                type="button"
+                aria-pressed={friend === name}
+                onClick={() => watchWith(name)}
+                className={`${chip} shrink-0`}
+              >
+                {name ? t('tonight.with', { name }) : t('tonight.alone')}
+              </button>
+            ))}
+          </div>
+        )}
+        {friend && (
+          <p className="text-sm text-[hsl(var(--muted-foreground))]">
+            {t('tonight.togetherHint', { name: friend })}
+          </p>
+        )}
         <div role="group" aria-label={t('tonight.timeAria')} className="flex flex-wrap gap-2">
           {([undefined, 'movie', 'tv'] as const).map((type) => (
             <button
@@ -230,7 +278,13 @@ function Picks() {
       ) : picks.length === 0 ? (
         <div className="flex flex-wrap items-center gap-3 text-sm">
           <p className="text-[hsl(var(--muted-foreground))]">
-            {t(filtered ? 'tonight.noneFiltered' : 'tonight.none')}
+            {t(
+              filtered
+                ? 'tonight.noneFiltered'
+                : friend
+                  ? 'tonight.noneTogether'
+                  : 'tonight.none',
+            )}
           </p>
           {filtered ? (
             <button type="button" onClick={() => narrow(undefined, undefined)} className={chip}>
@@ -251,7 +305,12 @@ function Picks() {
             className="grid scroll-mt-20 gap-3 aria-busy:opacity-60 lg:grid-cols-3"
           >
             {picks.slice(start, start + ROUND).map((pick) => (
-              <Pick key={pick.media_id} pick={pick} onDismiss={() => dismiss(pick)} />
+              <Pick
+                key={pick.media_id}
+                pick={pick}
+                friend={friend}
+                onDismiss={() => dismiss(pick)}
+              />
             ))}
           </ul>
           {picks.length > ROUND && (
@@ -318,14 +377,22 @@ function Picks() {
 }
 
 /** Three titles off the member's own list, for the evening nobody wants to
- *  read all of it. Nothing is asked for until the button is pressed. */
-export function Tonight() {
+ *  read all of it. Nothing is asked for until the button is pressed, except by
+ *  who comes from a friend's profile and has already said what they want. */
+export function Tonight({ startWith }: { startWith?: string }) {
   const t = useT();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(startWith !== undefined);
   const panelId = useId();
+  const section = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (startWith) section.current?.scrollIntoView({ block: 'start' });
+  }, [startWith]);
 
   return (
-    <section className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-4">
+    <section
+      ref={section}
+      className="scroll-mt-20 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-4"
+    >
       <h2>
         <button
           type="button"
@@ -351,7 +418,7 @@ export function Tonight() {
       </h2>
       {open && (
         <div id={panelId}>
-          <Picks />
+          <Picks startWith={startWith} />
         </div>
       )}
     </section>
