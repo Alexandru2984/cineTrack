@@ -46,3 +46,20 @@ CVE-2026-84782
 # fix by then; bump the base digest and delete this entry when it does. The
 # guard test checks the nonroot user, distroless base and compose hardening.
 CVE-2026-136270 exp:2027-01-15
+
+# CVE-2026-146838 — glibc buffer overflow writing CP1255 characters.
+#
+# MB_CUR_MAX is 1 for the CP1255 character set, so a buffer sized with it is too
+# small for what wcrtomb and wcsrtombs write. Only the yi_US locale uses that
+# character set. Debian lists every bookworm version as affected, has shipped no
+# fix, and rates it a minor issue.
+#
+# The backend loads libc but cannot be in that locale. A process starts in "C"
+# and leaves it only by calling setlocale, newlocale or uselocale. Checked on
+# 2026-12-22 in the image running in production: the binary imports none of
+# them, nor wcrtomb, wcsrtombs or MB_CUR_MAX, and neither do libgcc_s and libm.
+# The image also has no locale installed, yi_US or any other.
+#
+# Revisit when Debian ships a fixed libc6, or if the image gains locales. The
+# guard test checks the base, the Dockerfile, the sources and the lockfile.
+CVE-2026-146838

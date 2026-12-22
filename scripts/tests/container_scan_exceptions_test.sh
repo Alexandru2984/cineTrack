@@ -53,6 +53,22 @@ for finding in "${ignored[@]}"; do
           || fail "$finding assumes the backend service keeps '$setting' in docker-compose.prod.yml"
       done
       ;;
+    CVE-2026-146838)
+      # Accepted because the process never leaves the "C" locale: the base has
+      # no locales, none are added, and nothing calls into libc to change it.
+      dockerfile="$ROOT_DIR/backend/Dockerfile.prod"
+      grep -qE '^FROM gcr\.io/distroless/cc-debian12:nonroot@sha256:' "$dockerfile" \
+        || fail "$finding assumes the backend runs on distroless cc-debian12:nonroot"
+      if grep -qiE 'locale|LC_ALL|LANG=' "$dockerfile"; then
+        fail "$finding assumes no locale is installed or selected, but Dockerfile.prod names one"
+      fi
+      if grep -rqE '(set|new|use)locale|wcs?n?r?tombs?\b' "$ROOT_DIR/backend/src"; then
+        fail "$finding assumes nothing changes the C locale, but backend/src does"
+      fi
+      if grep -qE '^name = "(gettext-rs|gettext-sys)"' "$ROOT_DIR/backend/Cargo.lock"; then
+        fail "$finding assumes nothing changes the C locale, but a dependency may"
+      fi
+      ;;
     *)
       fail "$finding has no justification check here; add one or remove the entry"
       ;;
