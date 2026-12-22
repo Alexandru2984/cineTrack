@@ -7,6 +7,7 @@ import {
   Clapperboard,
   Film,
   Flame,
+  Play,
   Sparkles,
   Tv,
 } from 'lucide-react-native';
@@ -22,6 +23,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppText } from '@/components/app-text';
 import { Poster } from '@/components/poster';
+import { RecapSharePanel, ShareRecapImage } from '@/components/recap-share';
+import { RecapStory } from '@/components/recap-story';
 import { EmptyState, ErrorState, LoadingState } from '@/components/screen-state';
 import { SignedOutRedirect } from '@/components/signed-out-redirect';
 import { radius, spacing } from '@/constants/theme';
@@ -29,6 +32,7 @@ import { useWrapped } from '@/hooks/use-stats';
 import { useT } from '@/hooks/use-t';
 import { useTheme } from '@/hooks/use-theme';
 import { formatDate } from '@/lib/format';
+import { recapYear } from '@/lib/recap';
 import { hasLocalSession, useAuthStore } from '@/store/auth';
 import type { WrappedStats } from '@/types';
 
@@ -40,8 +44,10 @@ export default function WrappedScreen() {
   const status = useAuthStore((state) => state.status);
   const hasSession = hasLocalSession(status);
   const currentYear = new Date().getFullYear();
-  const [year, setYear] = useState(currentYear);
+  const [year, setYear] = useState(() => recapYear());
+  const [playing, setPlaying] = useState(false);
   const recap = useWrapped(year, hasSession);
+  const watched = recap.data && recap.data.total_watches > 0 ? recap.data : null;
 
   if (!hasSession) return <SignedOutRedirect status={status} />;
 
@@ -103,6 +109,18 @@ export default function WrappedScreen() {
               <ChevronRight color="#FFFFFF" size={21} />
             </Pressable>
           </View>
+          {watched ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setPlaying(true)}
+              style={({ pressed }) => [styles.play, { opacity: pressed ? 0.75 : 1 }]}
+            >
+              <Play color="#2E1065" fill="#2E1065" size={16} />
+              <AppText variant="label" style={styles.playLabel}>
+                {t('recap.play')}
+              </AppText>
+            </Pressable>
+          ) : null}
         </View>
 
         {recap.isLoading ? (
@@ -116,14 +134,33 @@ export default function WrappedScreen() {
           <EmptyState
             icon={Clapperboard}
             title={t('wrapped.emptyTitle', { year })}
-            message={t('wrapped.emptyMessage')}
+            message={
+              recap.data.backfilled_watches > 0
+                ? t('recap.onlyBackfilled', { year })
+                : t('wrapped.emptyMessage')
+            }
             actionLabel={t('wrapped.openStatistics')}
             onAction={() => router.replace('/statistics')}
           />
         ) : (
-          <Recap data={recap.data} />
+          <>
+            <RecapSharePanel key={year} year={year} />
+            <Recap data={recap.data} />
+            {recap.data.backfilled_watches > 0 ? (
+              <AppText variant="caption" muted>
+                {t('recap.backfilled', { count: recap.data.backfilled_watches })}
+              </AppText>
+            ) : null}
+          </>
         )}
       </ScrollView>
+      {playing && watched ? (
+        <RecapStory
+          recap={watched}
+          finale={<ShareRecapImage year={year} />}
+          onClose={() => setPlaying(false)}
+        />
+      ) : null}
     </SafeAreaView>
   );
 }
@@ -340,6 +377,18 @@ const styles = StyleSheet.create({
   },
   heroYear: {
     color: '#FFFFFF',
+  },
+  play: {
+    minHeight: 46,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    borderRadius: 23,
+    backgroundColor: '#FFFFFF',
+  },
+  playLabel: {
+    color: '#2E1065',
   },
   statGrid: {
     flexDirection: 'row',

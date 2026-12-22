@@ -47,6 +47,9 @@ export function isTwoFactorRequired(error: unknown): boolean {
   );
 }
 
+/** How a successful body is read. Errors are JSON whichever is asked for. */
+type ResponseType = 'json' | 'text' | 'bytes';
+
 export interface RawRequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
@@ -55,7 +58,7 @@ export interface RawRequestOptions {
   timeoutMs?: number;
   /** `text` returns a successful body as it came, for a file such as a CSV.
    *  An error body is still read as JSON for its message. */
-  responseType?: 'json' | 'text';
+  responseType?: ResponseType;
 }
 
 interface RawMultipartRequestOptions {
@@ -90,7 +93,7 @@ async function request<T>(
   init: RequestInit,
   callerSignal: AbortSignal | undefined,
   timeoutMs: number,
-  responseType: 'json' | 'text' = 'json',
+  responseType: ResponseType = 'json',
 ): Promise<T> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
@@ -103,6 +106,9 @@ async function request<T>(
       ...init,
       signal: controller.signal,
     });
+    if (response.ok && responseType === 'bytes') {
+      return new Uint8Array(await response.arrayBuffer()) as T;
+    }
     const text = await response.text();
     if (response.ok && responseType === 'text') return text as T;
     let payload: unknown = undefined;
@@ -153,7 +159,7 @@ export function rawRequest<T>(
     {
       method: options.method ?? 'GET',
       headers: {
-        Accept: options.responseType === 'text' ? '*/*' : 'application/json',
+        Accept: (options.responseType ?? 'json') === 'json' ? 'application/json' : '*/*',
         ...(options.body === undefined ? {} : { 'Content-Type': 'application/json' }),
         ...options.headers,
       },

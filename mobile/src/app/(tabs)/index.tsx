@@ -27,6 +27,7 @@ import { EmptyState, ErrorState, LoadingState } from '@/components/screen-state'
 import { EpisodeRow } from '@/components/episode-row';
 import { MediaTile } from '@/components/media-tile';
 import { Poster } from '@/components/poster';
+import { RecapBanner } from '@/components/recap-banner';
 import { ScreenHeader } from '@/components/screen-header';
 import { radius, spacing } from '@/constants/theme';
 import {
@@ -182,6 +183,10 @@ export default function HomeScreen() {
               onPress={() => router.push('/settings')}
             />
           </View>
+        ) : null}
+
+        {stats.data && stats.data.total_movies + stats.data.total_shows > 0 ? (
+          <RecapBanner />
         ) : null}
 
         {stats.data ? (
