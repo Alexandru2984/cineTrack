@@ -79,15 +79,15 @@ export function useDismissRecommendation() {
 
 /** Under `discovery`, because everything that changes a member's library or
  *  history already invalidates that key, and this answers from both. */
-export function useTonight(mediaType?: MediaType, genre?: string) {
+export function useTonight(mediaType?: MediaType, genre?: string, friend?: string) {
   // The interface's language, not the device's: the genres named in the reasons
   // sit inside its sentences.
   const language = localeTag(useLocaleStore((state) => state.locale));
   return useQuery({
-    queryKey: ['discovery', 'tonight', language, mediaType, genre],
+    queryKey: ['discovery', 'tonight', language, mediaType, genre, friend],
     queryFn: () =>
       apiRequest<TonightResponse>(
-        withQuery('/media/tonight', { language, media_type: mediaType, genre }),
+        withQuery('/media/tonight', { language, media_type: mediaType, genre, with: friend }),
       ),
     placeholderData: keepPreviousData,
     // Short: right after the services are picked, each minute knows more about

@@ -319,6 +319,13 @@ export const ro: Dictionary = {
   tonight: {
     title: 'Ce văd diseară?',
     hint: 'Trei propuneri din lista ta',
+    alone: 'Doar eu',
+    with: 'Cu @{name}',
+    togetherHint: 'Întâi ce e pe ambele liste, apoi ce e pe a ta și e nou pentru @{name}. Ce e doar pe lista cealaltă nu se arată.',
+    whyBoth: 'Pe ambele liste',
+    whySamePlace: 'Sunteți la același episod',
+    whyNewToFriend: 'Pe lista ta, nou pentru @{name}',
+    noneTogether: 'Încă nu aveți ce începe împreună. Pune câteva titluri la „De văzut” și mai încearcă.',
     time_any: 'Orice',
     time_movie: 'Un film',
     time_tv: 'Un episod',
@@ -535,6 +542,8 @@ export const ro: Dictionary = {
     loadError: 'Datele sociale nu au putut fi încărcate',
   },
   profile: {
+    watchTogether: 'Ce vedem?',
+    watchTogetherWith: 'Ce văd împreună cu {username}?',
     invalidLink: 'Acest link de profil este invalid',
     loading: 'Se încarcă profilul',
     loadError: 'Profilul nu a putut fi încărcat',

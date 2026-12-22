@@ -102,9 +102,9 @@ it('narrows by time and genre, and lets go of a genre', async () => {
   await open();
   await press('tonight.time_tv');
   await press('Anime');
-  expect(useTonight).toHaveBeenLastCalledWith('tv', 'anime');
+  expect(useTonight).toHaveBeenLastCalledWith('tv', 'anime', undefined);
   await press('Anime');
-  expect(useTonight).toHaveBeenLastCalledWith('tv', undefined);
+  expect(useTonight).toHaveBeenLastCalledWith('tv', undefined, undefined);
 });
 
 it('says why each one is there and where to watch it', async () => {
@@ -170,7 +170,7 @@ it('tells an empty list from filters that match nothing', async () => {
   await press('tonight.time_movie');
   expect(screen.getByText('tonight.noneFiltered')).toBeTruthy();
   await press('tonight.clearFilters');
-  expect(useTonight).toHaveBeenLastCalledWith(undefined, undefined);
+  expect(useTonight).toHaveBeenLastCalledWith(undefined, undefined, undefined);
 });
 
 it('can be retried after a failure', async () => {
@@ -195,4 +195,37 @@ it('offers to pick services to those who have not', async () => {
   await open();
   await fireEvent.press(screen.getByText('tonight.pickServices'));
   expect(router.push).toHaveBeenCalledWith('/settings');
+});
+
+it('looks for something for two, starting from the friend it was opened for', async () => {
+  answer([], {
+    data: {
+      picks: [
+        pick(1, { reason: { kind: 'on_both' } }),
+        pick(2, {
+          reason: { kind: 'on_both' },
+          next_episode: {
+            season_number: 2,
+            episode_number: 3,
+            last_watched_at: '2026-01-01T00:00:00Z',
+          },
+        }),
+        pick(3, { reason: { kind: 'new_to_friend' } }),
+      ],
+      genres: [],
+      has_services: true,
+      friends: ['mihai'],
+    },
+  });
+  await render(<Tonight startWith="ana" />);
+  expect(useTonight).toHaveBeenLastCalledWith(undefined, undefined, 'ana');
+  expect(screen.getByText('tonight.whyBoth')).toBeTruthy();
+  expect(screen.getByText('tonight.whySamePlace')).toBeTruthy();
+  expect(screen.getByText('tonight.whyNewToFriend:{"name":"ana"}')).toBeTruthy();
+
+  await press('tonight.time_movie');
+  await press('tonight.with:{"name":"mihai"}');
+  expect(useTonight).toHaveBeenLastCalledWith(undefined, undefined, 'mihai');
+  await press('tonight.alone');
+  expect(useTonight).toHaveBeenLastCalledWith(undefined, undefined, undefined);
 });
