@@ -1,14 +1,14 @@
 import { Link } from 'react-router';
-import { User } from 'lucide-react';
+import { MonitorPlay, User } from 'lucide-react';
 import { LoadingSpinner } from '@/components/LoadingSpinner';
-import { formatDateTime } from '@/lib/utils';
+import { formatDateTime, getPosterUrl } from '@/lib/utils';
 import { useT } from '@/hooks/useT';
-import type { NotificationKind, SocialNotification } from '@/types';
+import type { AppNotification } from '@/types';
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
 interface NotificationListProps {
-  items?: SocialNotification[];
+  items?: AppNotification[];
   isLoading?: boolean;
   isError?: boolean;
   compact?: boolean;
@@ -17,18 +17,23 @@ interface NotificationListProps {
   onNavigate?: () => void;
 }
 
-function notificationAction(t: Translate, kind: NotificationKind): string {
-  switch (kind) {
+function notificationAction(t: Translate, notification: AppNotification): string {
+  switch (notification.kind) {
     case 'follow_request':
       return t('notifications.actionFollowRequest');
     case 'follow_accepted':
       return t('notifications.actionFollowAccepted');
     case 'new_follower':
       return t('notifications.actionNewFollower');
+    case 'now_streaming':
+      return t('notifications.nowStreaming', { service: notification.service });
   }
 }
 
-function notificationDestination(notification: SocialNotification): string {
+function notificationDestination(notification: AppNotification): string {
+  if (notification.kind === 'now_streaming') {
+    return `/media/${notification.tmdb_id}?type=${notification.media_type}`;
+  }
   if (notification.kind === 'follow_request') return '/settings#follow-requests';
   return `/profile/${encodeURIComponent(notification.actor_username)}`;
 }
@@ -65,6 +70,11 @@ export function NotificationList({
     <div className="divide-y divide-[hsl(var(--border))]">
       {items.map((notification) => {
         const isUnread = notification.read_at === null;
+        const aboutTitle = notification.kind === 'now_streaming';
+        const picture = aboutTitle
+          ? notification.poster_path && getPosterUrl(notification.poster_path, 'w185')
+          : notification.actor_avatar_url;
+        const Placeholder = aboutTitle ? MonitorPlay : User;
         return (
           <Link
             key={notification.id}
@@ -78,20 +88,22 @@ export function NotificationList({
             } ${isUnread ? 'bg-[hsl(var(--accent))]/35' : ''}`}
           >
             <span
-              className={`flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-[hsl(var(--muted))] ${
-                compact ? 'h-9 w-9' : 'h-11 w-11'
+              className={`flex shrink-0 items-center justify-center overflow-hidden bg-[hsl(var(--muted))] ${
+                aboutTitle
+                  ? `rounded ${compact ? 'h-12 w-9' : 'h-16 w-11'}`
+                  : `rounded-full ${compact ? 'h-9 w-9' : 'h-11 w-11'}`
               }`}
             >
-              {notification.actor_avatar_url ? (
+              {picture ? (
                 <img
-                  src={notification.actor_avatar_url}
+                  src={picture}
                   alt=""
                   className="h-full w-full object-cover"
                   loading="lazy"
                   decoding="async"
                 />
               ) : (
-                <User
+                <Placeholder
                   className="h-5 w-5 text-[hsl(var(--muted-foreground))]"
                   aria-hidden="true"
                 />
@@ -100,9 +112,11 @@ export function NotificationList({
 
             <span className="min-w-0 flex-1 self-center">
               <span className="block text-sm leading-5">
-                <span className="break-words font-semibold">{notification.actor_username}</span>{' '}
+                <span className="break-words font-semibold">
+                  {aboutTitle ? notification.title : notification.actor_username}
+                </span>{' '}
                 <span className="text-[hsl(var(--muted-foreground))]">
-                  {notificationAction(t, notification.kind)}
+                  {notificationAction(t, notification)}
                 </span>
               </span>
               <time

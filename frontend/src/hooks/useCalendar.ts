@@ -144,6 +144,10 @@ export function useUpdateCalendarPreferences() {
     onSuccess: (preferences) => {
       queryClient.setQueryData(calendarKeys.preferences, preferences);
       void queryClient.invalidateQueries({ queryKey: calendarKeys.all });
+      // Which services exist, and what is on them, goes by country too.
+      void queryClient.invalidateQueries({ queryKey: ['streaming-services'] });
+      void queryClient.invalidateQueries({ queryKey: ['watch-providers'] });
+      void queryClient.invalidateQueries({ queryKey: ['discovery', 'tonight'] });
     },
   });
 }

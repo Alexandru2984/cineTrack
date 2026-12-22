@@ -8,6 +8,11 @@ and release versions follow semantic versioning.
 
 ### Added
 
+- Streaming services: pick the ones you have in Settings, and "What do I watch
+  tonight" puts first what you can start right away. When a title on your list
+  arrives on one of them you get a notification, under the bell and, with
+  release alerts on, on the phone. What was already there when a title is first
+  looked up is not announced.
 - Complete Romanian and English interfaces across the web and native apps,
   including locale-aware dates, numbers, country names, and accessibility copy.
 - Versioned Terms of Service and Community Guidelines with explicit acceptance

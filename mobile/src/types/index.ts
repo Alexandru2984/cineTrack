@@ -243,6 +243,8 @@ export interface TonightPick {
   added_at: string;
   next_episode: TonightNextEpisode | null;
   reason: TonightReason;
+  /** Those of the member's own services it can be started on now. */
+  services: WatchProviderEntry[];
 }
 
 export interface TonightGenre {
@@ -254,6 +256,18 @@ export interface TonightGenre {
 export interface TonightResponse {
   picks: TonightPick[];
   genres: TonightGenre[];
+  /** Whether the member said which services they have. */
+  has_services: boolean;
+}
+
+export interface StreamingService extends WatchProviderEntry {
+  well_known: boolean;
+  selected: boolean;
+}
+
+export interface StreamingServicesResponse {
+  region: string;
+  services: StreamingService[];
 }
 
 export interface DiscoveryResponse {
@@ -333,20 +347,35 @@ export interface CustomListDetail {
   items: Media[];
 }
 
-export type NotificationKind = 'follow_request' | 'follow_accepted' | 'new_follower';
+export type SocialNotificationKind = 'follow_request' | 'follow_accepted' | 'new_follower';
 
-export interface SocialNotification {
+interface NotificationBase {
   id: string;
-  kind: NotificationKind;
-  actor_id: string;
-  actor_username: string;
-  actor_avatar_url: string | null;
   read_at: string | null;
   created_at: string;
 }
 
+export interface SocialNotification extends NotificationBase {
+  kind: SocialNotificationKind;
+  actor_id: string;
+  actor_username: string;
+  actor_avatar_url: string | null;
+}
+
+/** A title on the member's list arrived on a service they have. */
+export interface TitleNotification extends NotificationBase {
+  kind: 'now_streaming';
+  tmdb_id: number;
+  media_type: 'movie' | 'tv';
+  title: string;
+  poster_path: string | null;
+  service: string;
+}
+
+export type AppNotification = SocialNotification | TitleNotification;
+
 export interface NotificationListResponse {
-  items: SocialNotification[];
+  items: AppNotification[];
   unread_count: number;
   has_more: boolean;
 }

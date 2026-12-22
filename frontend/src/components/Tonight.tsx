@@ -7,7 +7,7 @@ import { useT } from '@/hooks/useT';
 import { getApiErrorMessage } from '@/lib/api';
 import { countryName, formatRuntime, getLogoUrl, getPosterUrl } from '@/lib/utils';
 import { useLocaleStore } from '@/store/locale';
-import type { TonightPick } from '@/types';
+import type { TonightPick, WatchProviderEntry } from '@/types';
 
 const ROUND = 3;
 const MAX_LOGOS = 3;
@@ -27,6 +27,30 @@ function ago(value: string, tag: string): string {
   return format.format(-Math.floor(days / 365), 'year');
 }
 
+const providerRow =
+  'flex min-h-8 flex-wrap items-center gap-1.5 text-xs text-[hsl(var(--muted-foreground))]';
+
+function Logos({ providers }: { providers: WatchProviderEntry[] }) {
+  return (
+    <>
+      {providers.slice(0, MAX_LOGOS).map((provider) =>
+        provider.logo_path ? (
+          <img
+            key={provider.provider_id}
+            src={getLogoUrl(provider.logo_path)}
+            alt={provider.name}
+            title={provider.name}
+            className="h-7 w-7 rounded-md border border-[hsl(var(--border))]"
+          />
+        ) : (
+          <span key={provider.provider_id}>{provider.name}</span>
+        ),
+      )}
+      {providers.length > MAX_LOGOS && <span>+{providers.length - MAX_LOGOS}</span>}
+    </>
+  );
+}
+
 /** Where to watch it, small: the title's own page has the whole list. */
 function Providers({ pick }: { pick: TonightPick }) {
   const t = useT();
@@ -41,26 +65,13 @@ function Providers({ pick }: { pick: TonightPick }) {
 
   // The height is held from the start, so an answer never moves the buttons.
   return (
-    <div className="flex min-h-8 flex-wrap items-center gap-1.5 text-xs text-[hsl(var(--muted-foreground))]">
+    <div className={providerRow}>
       {!data ? null : providers.length === 0 ? (
         t('tonight.nowhere', { region: countryName(data.region, tag) })
       ) : (
         <>
           <span>{t(stream.length > 0 ? 'tonight.streamOn' : 'tonight.payOn')}</span>
-          {providers.slice(0, MAX_LOGOS).map((provider) =>
-            provider.logo_path ? (
-              <img
-                key={provider.provider_id}
-                src={getLogoUrl(provider.logo_path)}
-                alt={provider.name}
-                title={provider.name}
-                className="h-7 w-7 rounded-md border border-[hsl(var(--border))]"
-              />
-            ) : (
-              <span key={provider.provider_id}>{provider.name}</span>
-            ),
-          )}
-          {providers.length > MAX_LOGOS && <span>+{providers.length - MAX_LOGOS}</span>}
+          <Logos providers={providers} />
         </>
       )}
     </div>
@@ -114,7 +125,14 @@ function Pick({ pick, onDismiss }: { pick: TonightPick; onDismiss: () => void })
           {about.filter(Boolean).join(' · ')}
         </p>
         <p className="line-clamp-2 text-sm">{why()}</p>
-        <Providers pick={pick} />
+        {pick.services.length > 0 ? (
+          <div className={providerRow}>
+            <span className="font-medium text-[hsl(var(--foreground))]">{t('tonight.haveOn')}</span>
+            <Logos providers={pick.services} />
+          </div>
+        ) : (
+          <Providers pick={pick} />
+        )}
         <button
           type="button"
           onClick={onDismiss}
@@ -275,6 +293,18 @@ function Picks() {
           </p>
         ) : null}
       </div>
+
+      {tonight.data?.has_services === false && picks.length > 0 && (
+        <p className="text-sm">
+          <Link
+            to="/settings#services"
+            className="font-medium text-[hsl(var(--primary))] hover:underline"
+          >
+            {t('tonight.pickServices')}
+          </Link>{' '}
+          <span className="text-[hsl(var(--muted-foreground))]">{t('tonight.pickServicesWhy')}</span>
+        </p>
+      )}
 
       {/* JustWatch attribution is required wherever this data is shown. */}
       {picks.length > 0 && (

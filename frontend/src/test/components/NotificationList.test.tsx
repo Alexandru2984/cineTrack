@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { NotificationList } from '@/components/NotificationList';
-import type { SocialNotification } from '@/types';
+import type { SocialNotification, TitleNotification } from '@/types';
 
 const requestNotification: SocialNotification = {
   id: 'notification-1',
@@ -50,6 +50,31 @@ describe('NotificationList', () => {
       'src',
       acceptedNotification.actor_avatar_url,
     );
+  });
+
+  it('opens the title that arrived on a service', () => {
+    const arrived: TitleNotification = {
+      id: 'notification-3',
+      kind: 'now_streaming',
+      tmdb_id: 438631,
+      media_type: 'movie',
+      title: 'Dune',
+      poster_path: '/dune.jpg',
+      service: 'HBO Max',
+      read_at: null,
+      created_at: '2026-12-22T12:00:00Z',
+    };
+    render(
+      <MemoryRouter>
+        <NotificationList items={[arrived]} />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole('link', { name: /Dune is now on HBO Max/ })).toHaveAttribute(
+      'href',
+      '/media/438631?type=movie',
+    );
+    expect(document.querySelector('img')?.src).toContain('/dune.jpg');
   });
 
   it('renders explicit empty and error states', () => {
