@@ -222,6 +222,11 @@ and release versions follow semantic versioning.
   reached only through `react-native-svg/css`, which the app never imports, so
   it is not bundled. The fix is css-what 8.1, which css-select 5 and the
   latest react-native-svg do not accept. A test fails if app code imports it.
+- domutils GHSA-42h4-gpjh-8xhf, GHSA-qx47-vpjg-465w, GHSA-f3vc-4w2g-4762,
+  GHSA-5pwf-qwq7-cwxj and GHSA-pvqx-4ghw-x6gp (2026-12-22) are accepted after
+  review for mobile's domutils 3.2.2, reached the same way as css-what. A
+  production Android bundle holds none of its code. The fix, 4.1, is outside the
+  range of css-select 5. The same test guards it.
 - glibc CVE-2026-136270 (privilege escalation in setuid programs through
   OUTPUT_CHARSET) is accepted in the backend image until 2027-01-15. Debian has
   fixed it, but distroless has not yet published an image with the fix. The

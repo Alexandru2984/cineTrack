@@ -107,6 +107,41 @@ ACCEPTED: dict[tuple[str, str], tuple[str, str]] = {
         "6.2.2",
         "css-what is reached only through react-native-svg/css, which the app never imports, so no selector is serialized",
     ),
+    # domutils GHSA-42h4-gpjh-8xhf (high), GHSA-qx47-vpjg-465w,
+    # GHSA-f3vc-4w2g-4762, GHSA-5pwf-qwq7-cwxj and GHSA-pvqx-4ghw-x6gp
+    # (moderate, 2026-12-22): a deeply nested or very wide document costs
+    # quadratic time or overflows the stack. All five need a document from an
+    # untrusted source.
+    #
+    # domutils 3.2.2 has the same single way in as css-what above: css-select 5,
+    # required only by `react-native-svg/css`. A production Android bundle
+    # exported on 2026-12-22 held none of its functions. The fix is domutils
+    # 4.1, which is ES modules only and outside the range of css-select 5, and
+    # react-native-svg 15.16.2 (the latest) still requires css-select 5. The
+    # same test guards it.
+    #
+    # Invalidated by: any change to the domutils version, or an import of the
+    # css entry. Remove these once react-native-svg moves to a fixed css-select.
+    ("domutils", "GHSA-42h4-gpjh-8xhf"): (
+        "3.2.2",
+        "domutils is reached only through react-native-svg/css, which the app never imports, so no document is reduced to its subsets",
+    ),
+    ("domutils", "GHSA-qx47-vpjg-465w"): (
+        "3.2.2",
+        "domutils is reached only through react-native-svg/css, which the app never imports, so no document is searched",
+    ),
+    ("domutils", "GHSA-f3vc-4w2g-4762"): (
+        "3.2.2",
+        "domutils is reached only through react-native-svg/css, which the app never imports, so no text is extracted",
+    ),
+    ("domutils", "GHSA-5pwf-qwq7-cwxj"): (
+        "3.2.2",
+        "domutils is reached only through react-native-svg/css, which the app never imports, so no document is searched",
+    ),
+    ("domutils", "GHSA-pvqx-4ghw-x6gp"): (
+        "3.2.2",
+        "domutils is reached only through react-native-svg/css, which the app never imports, so no nodes are compared",
+    ),
 }
 
 

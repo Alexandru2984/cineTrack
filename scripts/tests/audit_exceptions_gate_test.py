@@ -122,19 +122,21 @@ class FrontendAuditGateTests(AuditGatePolicy, unittest.TestCase):
 class MobileAuditGateTests(AuditGatePolicy, unittest.TestCase):
     gate = GATES["mobile"]
 
-    # The css-what acceptance rests on the app never reaching it: css-what
-    # comes only through react-native-svg's separate css entry, and Metro
+    # The css-what and domutils acceptances rest on the app never reaching them:
+    # both come only through react-native-svg's separate css entry, and Metro
     # bundles only what is imported.
-    SVG_CSS_IMPORT = re.compile(r"""['"](?:react-native-svg/css|css-select|css-what)(?:['"/])""")
+    SVG_CSS_PACKAGES = {"css-what", "domutils"}
+    SVG_CSS_IMPORT = re.compile(r"""['"](?:react-native-svg/css|css-select|css-what|domutils)(?:['"/])""")
 
     def test_the_pattern_recognises_an_import_of_the_svg_css_entry(self) -> None:
         self.assertRegex("import { SvgCss } from 'react-native-svg/css';", self.SVG_CSS_IMPORT)
         self.assertRegex('const select = require("css-select");', self.SVG_CSS_IMPORT)
+        self.assertRegex("import { findOne } from 'domutils';", self.SVG_CSS_IMPORT)
         self.assertNotRegex("import Svg, { Path } from 'react-native-svg';", self.SVG_CSS_IMPORT)
 
     def test_the_app_never_imports_the_svg_css_parser(self) -> None:
-        if not any(package == "css-what" for package, _ in self.gate.ACCEPTED):
-            self.skipTest("no css-what exception to back")
+        if not any(package in self.SVG_CSS_PACKAGES for package, _ in self.gate.ACCEPTED):
+            self.skipTest("no css-what or domutils exception to back")
         mobile = ROOT / "mobile"
         sources = [*mobile.glob("*.js"), *mobile.glob("*.ts")]
         for pattern in ("*.ts", "*.tsx", "*.js", "*.jsx"):
@@ -144,7 +146,7 @@ class MobileAuditGateTests(AuditGatePolicy, unittest.TestCase):
             self.assertNotRegex(
                 path.read_text(encoding="utf-8"),
                 self.SVG_CSS_IMPORT,
-                f"{path.relative_to(ROOT)} imports the SVG css parser that the css-what exception says is never bundled",
+                f"{path.relative_to(ROOT)} imports the SVG css parser that the css-what and domutils exceptions say is never bundled",
             )
 
 
