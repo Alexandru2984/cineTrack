@@ -300,6 +300,7 @@ withheld AS (
 )"#
     };
 }
+pub(crate) use up_next_ctes;
 
 async fn up_next_episodes(
     pool: web::Data<PgPool>,

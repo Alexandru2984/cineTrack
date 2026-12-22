@@ -299,13 +299,6 @@ fn sort_index(params: &TrackingQueryParams) -> usize {
         .unwrap_or(0)
 }
 
-fn genre_language(params: &TrackingQueryParams) -> Language {
-    match params.language.as_deref() {
-        Some(language) if language.to_ascii_lowercase().starts_with("ro") => Language::Ro,
-        _ => Language::En,
-    }
-}
-
 async fn list_tracking(
     pool: web::Data<PgPool>,
     req: HttpRequest,
@@ -340,7 +333,7 @@ async fn tracking_facets(
     query.validate()?;
     let params = query.into_inner();
     let filter = LibraryFilter::new(&params);
-    let language = genre_language(&params);
+    let language = Language::from_tag(params.language.as_deref());
 
     let rows = filter
         .bind(
@@ -490,7 +483,7 @@ async fn export_tracking(
         )
         .fetch_all(pool.get_ref())
         .await?;
-    let body = library_csv(&rows, genre_language(&params))?;
+    let body = library_csv(&rows, Language::from_tag(params.language.as_deref()))?;
 
     Ok(HttpResponse::Ok()
         .content_type("text/csv; charset=utf-8")
