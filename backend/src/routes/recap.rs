@@ -6,7 +6,6 @@
 
 use actix_web::{web, HttpRequest, HttpResponse};
 use sqlx::PgPool;
-use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use crate::config::Config;
@@ -14,6 +13,7 @@ use crate::dto::stats::*;
 use crate::errors::AppError;
 use crate::metrics::{record_product_action, ProductAction};
 use crate::middleware::auth::require_auth;
+use crate::routes::cards::{drawn, language, picture, private_png};
 use crate::routes::stats::{offset_minutes, parse_year, validated_year};
 use crate::routes::title_pages::Language;
 use crate::services::recap_card::{self, Layout};
@@ -21,10 +21,6 @@ use crate::services::storage::StorageService;
 use crate::services::tmdb::TmdbService;
 
 type Query = web::Query<std::collections::HashMap<String, String>>;
-
-/// Cards drawn at once. Each one is a few hundred milliseconds of one core and
-/// some ten megabytes, on a server the whole site shares; the rest wait.
-static RENDER_SLOTS: Semaphore = Semaphore::const_new(2);
 
 /// The public half. The member's own routes are mounted by `stats::configure`,
 /// under the `/stats` scope they have always lived in.
@@ -35,13 +31,6 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
             .route("/{id}/preview.png", web::get().to(shared_preview))
             .route("/{id}/preview.png", web::head().to(shared_preview)),
     );
-}
-
-fn language(code: Option<&str>) -> Language {
-    match code {
-        Some("ro") => Language::Ro,
-        _ => Language::En,
-    }
 }
 
 pub async fn my_recap(
@@ -85,10 +74,7 @@ pub async fn my_card(
     )
     .await?;
     record_product_action(ProductAction::RecapCardDownloaded);
-    Ok(HttpResponse::Ok()
-        .content_type("image/png")
-        .insert_header(("Cache-Control", "private, no-store"))
-        .body(png))
+    Ok(private_png(png))
 }
 
 pub async fn my_share(
@@ -250,26 +236,8 @@ async fn draw(
 ) -> Result<Vec<u8>, AppError> {
     let mut posters = Vec::with_capacity(recap_card::POSTERS);
     for title in recap.top_shows.iter().take(recap_card::POSTERS) {
-        let spec = title
-            .poster_path
-            .as_deref()
-            .map(|path| format!("w342/{}", path.trim_start_matches('/')));
-        // A poster that cannot be had leaves a plain card in its place. The
-        // picture is about the year, not about one image server.
-        posters.push(match spec {
-            Some(spec) => crate::routes::assets::cached_poster(req, storage, config, tmdb, &spec)
-                .await
-                .ok(),
-            None => None,
-        });
+        let path = title.poster_path.as_deref();
+        posters.push(picture(req, storage, config, tmdb, "w342", path).await);
     }
-
-    let _slot = RENDER_SLOTS
-        .acquire()
-        .await
-        .map_err(|error| AppError::from(anyhow::Error::from(error)))?;
-    web::block(move || recap_card::render(&recap, username.as_deref(), posters, language, layout))
-        .await
-        .map_err(|error| AppError::from(anyhow::Error::from(error)))?
-        .map_err(AppError::from)
+    drawn(move || recap_card::render(&recap, username.as_deref(), posters, language, layout)).await
 }

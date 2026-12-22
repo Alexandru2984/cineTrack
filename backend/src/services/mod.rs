@@ -26,5 +26,7 @@ pub mod release_schedule;
 pub mod retention;
 pub mod revocation;
 pub mod security_activity;
+pub mod share_card;
 pub mod storage;
+pub mod title_card;
 pub mod tmdb;

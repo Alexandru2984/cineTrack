@@ -2,6 +2,7 @@ pub mod assets;
 pub mod auth;
 pub mod badges;
 pub mod calendar;
+pub mod cards;
 pub mod client_errors;
 pub mod csp_report;
 pub mod encryption;
