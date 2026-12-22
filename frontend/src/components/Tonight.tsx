@@ -5,7 +5,7 @@ import { Link } from 'react-router';
 import { useDismissRecommendation, useTonight, useWatchProviders } from '@/hooks/useMedia';
 import { useT } from '@/hooks/useT';
 import { getApiErrorMessage } from '@/lib/api';
-import { countryName, formatRuntime, getLogoUrl, getPosterUrl } from '@/lib/utils';
+import { ago, countryName, formatRuntime, getLogoUrl, getPosterUrl } from '@/lib/utils';
 import { useLocaleStore } from '@/store/locale';
 import type { TonightPick, WatchProviderEntry } from '@/types';
 
@@ -17,14 +17,6 @@ const chip =
 
 function useLocaleTag() {
   return useLocaleStore((state) => state.locale) === 'ro' ? 'ro-RO' : 'en-US';
-}
-
-function ago(value: string, tag: string): string {
-  const days = Math.max(0, Math.floor((Date.now() - new Date(value).getTime()) / 86_400_000));
-  const format = new Intl.RelativeTimeFormat(tag, { numeric: 'auto' });
-  if (days < 60) return format.format(-days, 'day');
-  if (days < 365) return format.format(-Math.round(days / 30), 'month');
-  return format.format(-Math.floor(days / 365), 'year');
 }
 
 const providerRow =

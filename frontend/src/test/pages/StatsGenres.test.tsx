@@ -14,6 +14,7 @@ vi.mock('@/hooks/useStats', () => ({
   // there is a warning nobody reads the next time it means something.
   useMyStats: () => ({
     data: {
+      library_size: 0,
       total_movies: 0,
       total_shows: 0,
       total_episodes: 0,

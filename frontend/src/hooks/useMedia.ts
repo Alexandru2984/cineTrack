@@ -10,6 +10,7 @@ import type {
   Media,
   Season,
   TmdbSearchResponse,
+  TmdbSearchResult,
   TonightResponse,
   WatchProviders,
 } from '@/types';
@@ -81,6 +82,22 @@ export function useTonight(mediaType?: 'movie' | 'tv', genre?: string) {
     // Short: right after the services are picked, each minute knows more about
     // what is on them.
     staleTime: 60 * 1000,
+  });
+}
+
+/** Titles almost everybody knows, without what is in the library already. Never
+ *  asked for again while the posters are up: a title must not leave from under
+ *  the finger that has just tapped it. */
+export function useWellKnown() {
+  const language = useLocaleStore((state) => state.locale) === 'ro' ? 'ro-RO' : 'en-US';
+  return useQuery<TmdbSearchResult[]>({
+    queryKey: ['well-known', language],
+    queryFn: async () => {
+      const res = await api.get('/media/well-known', { params: { language } });
+      return res.data;
+    },
+    staleTime: Infinity,
+    gcTime: 0,
   });
 }
 

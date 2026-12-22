@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useRef } from 'react';
 import {
   keepPreviousData,
   useInfiniteQuery,
@@ -7,8 +8,10 @@ import {
 } from '@tanstack/react-query';
 import api from '@/lib/api';
 import { localDateStamp, saveFile } from '@/lib/download';
+import { useLocaleStore } from '@/store/locale';
 import type {
   BulkWatchResponse,
+  QuietResponse,
   SeasonWatchProgress,
   TrackingFacets,
   TrackingItem,
@@ -199,6 +202,68 @@ export function useCreateTracking() {
     },
     onSuccess: () => invalidateTrackingState(qc),
   });
+}
+
+/** For panels that save many small answers in a row. What depends on the library
+ *  is refreshed once, when the panel goes away, not after every tap. */
+export function useManySaves() {
+  const qc = useQueryClient();
+  const saves = useRef<Promise<unknown>[]>([]);
+  const refresh = useCallback(() => {
+    const pending = saves.current;
+    saves.current = [];
+    if (pending.length > 0) {
+      void Promise.allSettled(pending).then(() => invalidateTrackingState(qc));
+    }
+  }, [qc]);
+  useEffect(() => refresh, [refresh]);
+  const saving = useCallback(<T,>(save: Promise<T>) => {
+    saves.current.push(save);
+    return save;
+  }, []);
+  return { saving, refresh };
+}
+
+export async function markTitle(
+  target: TrackingLookupTarget,
+  as: 'seen' | 'want',
+): Promise<TrackingItem> {
+  const res = await api.post<TrackingItem>('/tracking', {
+    ...target,
+    ...(as === 'seen'
+      ? { status: 'completed', seen_before: true }
+      : { status: 'plan_to_watch' }),
+  });
+  return res.data;
+}
+
+/** Takes back `markTitle`, with everything it recorded. */
+export async function unmarkTitle(id: string): Promise<void> {
+  await api.delete(`/tracking/${id}`, { params: { forget: true } });
+}
+
+export function useQuietTitles() {
+  const language = useLocaleStore((state) => state.locale) === 'ro' ? 'ro-RO' : 'en-US';
+  return useQuery<QuietResponse>({
+    queryKey: ['tracking', 'quiet', language],
+    queryFn: async () => {
+      const res = await api.get('/tracking/quiet', { params: { language } });
+      return res.data;
+    },
+  });
+}
+
+export type QuietAnswer = 'keep' | 'on_hold' | 'dropped';
+
+export async function answerQuiet(id: string, answer: QuietAnswer): Promise<void> {
+  if (answer === 'keep') await api.put(`/tracking/${id}/keep`);
+  else await api.patch(`/tracking/${id}`, { status: answer });
+}
+
+/** Back to how it was, which includes being asked about. */
+export async function takeBackQuiet(id: string, answer: QuietAnswer): Promise<void> {
+  if (answer !== 'keep') await api.patch(`/tracking/${id}`, { status: 'watching' });
+  await api.delete(`/tracking/${id}/keep`);
 }
 
 export function useUpdateTracking() {

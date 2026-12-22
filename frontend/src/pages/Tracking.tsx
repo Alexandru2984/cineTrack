@@ -12,6 +12,7 @@ import { LoadingSpinner } from '@/components/LoadingSpinner';
 import { getPosterUrl, STATUS_COLORS } from '@/lib/utils';
 import { Download, Loader2, Star, Trash2, Heart, ListPlus, Search, X } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router';
+import { QuietTitles } from '@/components/QuietTitles';
 import { TrackingFeedbackDialog } from '@/components/TrackingFeedbackDialog';
 import { getApiErrorMessage } from '@/lib/api';
 import { useT } from '@/hooks/useT';
@@ -162,6 +163,8 @@ export default function TrackingPage() {
           </button>
         ))}
       </div>
+
+      {(tab === 'all' || tab === 'watching') && !narrowed && <QuietTitles />}
 
       <LibraryFilterBar
         filters={filters}

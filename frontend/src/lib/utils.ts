@@ -64,3 +64,12 @@ export const STATUS_COLORS: Record<string, string> = {
   dropped: 'bg-red-500',
   on_hold: 'bg-gray-500',
 };
+
+/** "5 months ago", in the interface's language. */
+export function ago(value: string, tag: string): string {
+  const days = Math.max(0, Math.floor((Date.now() - new Date(value).getTime()) / 86_400_000));
+  const format = new Intl.RelativeTimeFormat(tag, { numeric: 'auto' });
+  if (days < 60) return format.format(-days, 'day');
+  if (days < 365) return format.format(-Math.round(days / 30), 'month');
+  return format.format(-Math.floor(days / 365), 'year');
+}

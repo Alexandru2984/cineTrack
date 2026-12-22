@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
   exportLibrary: vi.fn(),
 }));
 
+vi.mock('@/components/QuietTitles', () => ({ QuietTitles: () => <div>Quiet fixture</div> }));
+
 vi.mock('@/hooks/useTracking', () => ({
   useTrackingFacets: (filters: unknown, language: string) => {
     mocks.facetFilters(filters, language);
@@ -134,6 +136,21 @@ function renderAt(search = '') {
 const lastListFilters = () => mocks.listFilters.mock.calls.at(-1)?.[0];
 
 describe('Tracking filters', () => {
+  it('offers the clean-up where what is being watched is, and not in a narrowed view', () => {
+    for (const [address, offered] of [
+      ['/tracking', true],
+      ['/tracking?status=watching', true],
+      ['/tracking?status=completed', false],
+      ['/tracking?genre=anime', false],
+    ] as const) {
+      const page = render(
+        <MemoryRouter initialEntries={[address]}><TrackingPage /></MemoryRouter>,
+      );
+      expect(Boolean(screen.queryByText('Quiet fixture')), address).toBe(offered);
+      page.unmount();
+    }
+  });
+
   beforeEach(() => vi.clearAllMocks());
 
   it('reads the filters from the address and shows what each choice leaves', () => {
