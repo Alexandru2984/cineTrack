@@ -14,6 +14,7 @@ import type {
   MediaType,
   Season,
   TmdbSearchResponse,
+  TmdbSearchResult,
   TonightResponse,
 } from '@/types';
 import { fetchCommunityRating } from '@/lib/community-rating';
@@ -92,6 +93,20 @@ export function useTonight(mediaType?: MediaType, genre?: string) {
     // Short: right after the services are picked, each minute knows more about
     // what is on them.
     staleTime: 60 * 1000,
+  });
+}
+
+/** Titles almost everybody knows, without what is in the library already. Never
+ *  asked for again while the posters are up: a title must not leave from under
+ *  the finger that has just tapped it. */
+export function useWellKnown() {
+  const language = localeTag(useLocaleStore((state) => state.locale));
+  return useQuery({
+    queryKey: ['well-known', language],
+    queryFn: () =>
+      apiRequest<TmdbSearchResult[]>(withQuery('/media/well-known', { language })),
+    staleTime: Infinity,
+    gcTime: 0,
   });
 }
 

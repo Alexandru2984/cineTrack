@@ -6,6 +6,7 @@ import { Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { AppButton } from '@/components/app-button';
 import { AppText } from '@/components/app-text';
+import { Chip } from '@/components/chip';
 import { imageUrl, Poster } from '@/components/poster';
 import { ErrorState, LoadingState } from '@/components/screen-state';
 import { radius, spacing } from '@/constants/theme';
@@ -19,37 +20,6 @@ import type { MediaType, TonightPick, WatchProviderEntry } from '@/types';
 
 const ROUND = 3;
 const MAX_LOGOS = 3;
-
-function Chip({
-  label,
-  selected,
-  onPress,
-}: {
-  label: string;
-  selected: boolean;
-  onPress: () => void;
-}) {
-  const theme = useTheme();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.chip,
-        {
-          borderColor: selected ? theme.primary : theme.border,
-          backgroundColor: selected ? theme.primary : theme.elevated,
-          opacity: pressed ? 0.75 : 1,
-        },
-      ]}
-    >
-      <AppText variant="label" style={{ color: selected ? '#FFFFFF' : theme.text }}>
-        {label}
-      </AppText>
-    </Pressable>
-  );
-}
 
 function Logos({ providers }: { providers: WatchProviderEntry[] }) {
   return (
@@ -374,13 +344,6 @@ const styles = StyleSheet.create({
   panel: { gap: spacing.md, paddingTop: spacing.md },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   genres: { gap: spacing.sm },
-  chip: {
-    minHeight: 40,
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderRadius: 20,
-    paddingHorizontal: spacing.lg,
-  },
   empty: { alignItems: 'flex-start', gap: spacing.md },
   picks: { gap: spacing.md },
   pick: { borderWidth: 1, borderRadius: radius.lg, padding: spacing.md },

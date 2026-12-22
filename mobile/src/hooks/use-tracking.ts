@@ -5,17 +5,22 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useRef } from 'react';
 
 import { calendarKeys } from '@/hooks/use-calendar';
 import { apiRequest } from '@/lib/api';
 import { withQuery } from '@/lib/http';
+import { localeTag } from '@/lib/i18n';
 import {
   buildTrackingLookupBatches,
   type TrackingLookupTarget,
 } from '@/lib/tracking-lookup';
+import { useLocaleStore } from '@/store/locale';
 import type {
   BulkWatchResponse,
   MediaType,
+  QuietResponse,
   SeasonWatchProgress,
   TrackingFacets,
   TrackingItem,
@@ -172,6 +177,67 @@ export function useCreateTracking() {
     }) => apiRequest<TrackingItem>('/tracking', { method: 'POST', body: data }),
     onSuccess: () => invalidateTrackingState(queryClient),
   });
+}
+
+/** For panels that save many small answers in a row. What depends on the library
+ *  is refreshed once, when the panel goes away or its tab is left, not after
+ *  every tap. */
+export function useManySaves() {
+  const queryClient = useQueryClient();
+  const saves = useRef<Promise<unknown>[]>([]);
+  const refresh = useCallback(() => {
+    const pending = saves.current;
+    saves.current = [];
+    if (pending.length > 0) {
+      void Promise.allSettled(pending).then(() => invalidateTrackingState(queryClient));
+    }
+  }, [queryClient]);
+  useFocusEffect(useCallback(() => refresh, [refresh]));
+  const saving = useCallback(<T,>(save: Promise<T>) => {
+    saves.current.push(save);
+    return save;
+  }, []);
+  return { saving, refresh };
+}
+
+export function markTitle(target: TrackingLookupTarget, as: 'seen' | 'want') {
+  return apiRequest<TrackingItem>('/tracking', {
+    method: 'POST',
+    body: {
+      ...target,
+      ...(as === 'seen'
+        ? { status: 'completed', seen_before: true }
+        : { status: 'plan_to_watch' }),
+    },
+  });
+}
+
+/** Takes back `markTitle`, with everything it recorded. */
+export function unmarkTitle(id: string) {
+  return apiRequest(withQuery(`/tracking/${id}`, { forget: true }), { method: 'DELETE' });
+}
+
+export function useQuietTitles() {
+  const language = localeTag(useLocaleStore((state) => state.locale));
+  return useQuery({
+    queryKey: ['tracking', 'quiet', language],
+    queryFn: () => apiRequest<QuietResponse>(withQuery('/tracking/quiet', { language })),
+  });
+}
+
+export type QuietAnswer = 'keep' | 'on_hold' | 'dropped';
+
+export async function answerQuiet(id: string, answer: QuietAnswer) {
+  if (answer === 'keep') await apiRequest(`/tracking/${id}/keep`, { method: 'PUT' });
+  else await apiRequest(`/tracking/${id}`, { method: 'PATCH', body: { status: answer } });
+}
+
+/** Back to how it was, which includes being asked about. */
+export async function takeBackQuiet(id: string, answer: QuietAnswer) {
+  if (answer !== 'keep') {
+    await apiRequest(`/tracking/${id}`, { method: 'PATCH', body: { status: 'watching' } });
+  }
+  await apiRequest(`/tracking/${id}/keep`, { method: 'DELETE' });
 }
 
 export function useUpdateTracking() {

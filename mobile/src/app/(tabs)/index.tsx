@@ -12,7 +12,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react-native';
-import { useMemo } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   RefreshControl,
   Pressable,
@@ -27,6 +27,7 @@ import { EmptyState, ErrorState, LoadingState } from '@/components/screen-state'
 import { EpisodeRow } from '@/components/episode-row';
 import { MediaTile } from '@/components/media-tile';
 import { Poster } from '@/components/poster';
+import { PosterWall } from '@/components/poster-wall';
 import { RecapBanner } from '@/components/recap-banner';
 import { ScreenHeader } from '@/components/screen-header';
 import { Tonight } from '@/components/tonight';
@@ -46,6 +47,9 @@ import { getErrorMessage } from '@/lib/http';
 import { elapsedLabel, groupUpNext } from '@/lib/up-next';
 import { useAuthStore } from '@/store/auth';
 import type { TrackingItem } from '@/types';
+
+/** Under this, the posters are still offered. */
+const SMALL_LIBRARY = 10;
 
 export default function HomeScreen() {
   const theme = useTheme();
@@ -80,6 +84,12 @@ export default function HomeScreen() {
 
   const watchlistItems = watchlist.data ?? [];
 
+  const page = useRef<ScrollView>(null);
+  // Stays once offered: the tenth title must not take the posters away from
+  // under somebody still tapping them.
+  const [offerWall, setOfferWall] = useState(false);
+  if (stats.data && stats.data.library_size < SMALL_LIBRARY && !offerWall) setOfferWall(true);
+
   const refresh = () => {
     void Promise.all([
       upNext.refetch(),
@@ -93,6 +103,7 @@ export default function HomeScreen() {
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: theme.background }]} edges={['top']}>
       <ScrollView
+        ref={page}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -136,9 +147,14 @@ export default function HomeScreen() {
           }
         />
 
-        {stats.data &&
-        stats.data.total_movies === 0 &&
-        stats.data.total_shows === 0 ? (
+        {offerWall ? (
+          <PosterWall
+            startOpen={stats.data?.library_size === 0}
+            onDone={() => page.current?.scrollTo({ y: 0 })}
+          />
+        ) : null}
+
+        {stats.data?.library_size === 0 ? (
           <View
             style={[
               styles.onboarding,
@@ -169,7 +185,7 @@ export default function HomeScreen() {
           </View>
         ) : null}
 
-        {stats.data && stats.data.total_movies + stats.data.total_shows > 0 ? (
+        {stats.data && stats.data.library_size > 0 ? (
           <>
             <Tonight />
             <RecapBanner />

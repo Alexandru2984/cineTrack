@@ -24,6 +24,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppButton } from '@/components/app-button';
 import { AppText } from '@/components/app-text';
 import { Poster } from '@/components/poster';
+import { QuietTitles } from '@/components/quiet-titles';
 import { ScreenHeader } from '@/components/screen-header';
 import {
   LIBRARY_SORTS,
@@ -247,6 +248,7 @@ export default function LibraryScreen() {
               </Pressable>
             </View>
             <SegmentedControl value={filter} options={filterOptions} onChange={setFilter} />
+            {(filter === 'all' || filter === 'watching') && !narrowed ? <QuietTitles /> : null}
             {mutationError ? (
               <AppText variant="caption" style={{ color: theme.danger }}>
                 {getErrorMessage(mutationError, t('library.updateError'))}
