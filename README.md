@@ -23,7 +23,7 @@ production/EAS procedure is documented in
 - **Native Mobile Client** — Expo SDK 57 app for iOS and Android with rotating native sessions, two-factor sign-in, Home, Calendar, Search, Library, Profile, season-wide watched actions, and watched-through confirmation
 - **Activity Heatmap** — GitHub-style contribution calendar for your viewing history
 - **Detailed Stats** — Total watch time, streak tracking, genre distribution, monthly activity charts
-- **Yearly Wrapped** — A per-year recap: titles, hours, top genres, most-watched titles, monthly activity, and longest streak
+- **Yearly Recap** — The year as a full-screen story: hours, most-watched titles, genres, longest binge, viewing habits, languages, and streaks. It can be shared as a story-sized picture or as an opt-in public link with its own preview card. Days filled in with old history are left out
 - **Where to Watch** — Region-aware streaming/rent/buy availability on each title (TMDB Watch Providers, powered by JustWatch, cached in PostgreSQL)
 - **TMDB Integration** — Search a daily local catalog and refresh focused metadata/release schedules through bounded background jobs
 - **Import from TV Time** — Upload your TV Time export and bring over your whole library, episode history and rewatches (background job with progress + a matched/unmatched summary)
@@ -369,7 +369,7 @@ All endpoints except auth (register/login/refresh) require a valid JWT access to
 | **Calendar** | Sequential Up Next episodes, full unwatched backlog, upcoming episodes/movies, regional preferences, episode plan/watched actions |
 | **Tracking** | CRUD for user's movie/show list with status, rating, review |
 | **History** | Log watched episodes/movies, show season progress, mark a season watched, or backfill through an episode |
-| **Stats** | Heatmap data, watch time, streaks, genre distribution, yearly Wrapped recap |
+| **Stats** | Heatmap data, watch time, streaks, genre distribution, yearly recap, its share image and public link |
 | **Users** | Public profiles, follow/unfollow, blocking, activity feed |
 | **Safety** | User/public-list reporting; 2FA-gated moderator queue with append-only decisions |
 | **Notifications** | In-app inbox and unread badge counts |

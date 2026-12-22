@@ -28,6 +28,7 @@ const EpisodeDetailPage = lazy(() => import('@/pages/EpisodeDetail'));
 const TrackingPage = lazy(() => import('@/pages/Tracking'));
 const StatsPage = lazy(() => import('@/pages/Stats'));
 const WrappedPage = lazy(() => import('@/pages/Wrapped'));
+const SharedRecapPage = lazy(() => import('@/pages/SharedRecap'));
 const ProfilePage = lazy(() => import('@/pages/Profile'));
 const SettingsPage = lazy(() => import('@/pages/Settings'));
 const NotificationsPage = lazy(() => import('@/pages/Notifications'));
@@ -174,6 +175,8 @@ export default function App() {
               <Route path="/tracking" element={<ProtectedRoute><TrackingPage /></ProtectedRoute>} />
               <Route path="/stats" element={<ProtectedRoute><StatsPage /></ProtectedRoute>} />
               <Route path="/wrapped" element={<ProtectedRoute><WrappedPage /></ProtectedRoute>} />
+              {/* Open to anybody holding the link, account or not. */}
+              <Route path="/recap/:id" element={<SharedRecapPage />} />
               <Route path="/profile/:username" element={<ProtectedRoute><ProfilePage /></ProtectedRoute>} />
               <Route path="/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
               <Route path="/notifications" element={<ProtectedRoute><NotificationsPage /></ProtectedRoute>} />

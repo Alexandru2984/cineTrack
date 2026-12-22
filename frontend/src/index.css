@@ -137,3 +137,29 @@ textarea {
 .heatmap-swatch.color-scale-4 {
   background-color: hsl(var(--primary));
 }
+
+/* One slide of the yearly recap arriving. */
+@keyframes recap-in {
+  from {
+    opacity: 0;
+    transform: translateY(1.5rem) scale(0.97);
+  }
+}
+
+.recap-in > * {
+  animation: recap-in 480ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+.recap-in > :nth-child(2) {
+  animation-delay: 120ms;
+}
+
+.recap-in > :nth-child(n + 3) {
+  animation-delay: 240ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .recap-in > * {
+    animation: none;
+  }
+}

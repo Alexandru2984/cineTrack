@@ -5,6 +5,7 @@ import { useAuthStore } from '@/store/auth';
 import { MediaCard } from '@/components/MediaCard';
 import { ActivityList } from '@/components/ActivityList';
 import { UpNextEpisodes } from '@/components/UpNextEpisodes';
+import { RecapBanner } from '@/components/recap/RecapBanner';
 import { useT } from '@/hooks/useT';
 import { useTrackingLookupBatch } from '@/hooks/useTracking';
 import type { TmdbSearchResult, TrackingStatus } from '@/types';
@@ -88,6 +89,8 @@ export default function Dashboard() {
       <UpNextEpisodes />
 
       {hasNothingTracked ? <GetStarted /> : null}
+
+      {stats && !hasNothingTracked && <RecapBanner />}
 
       {/* Stats cards */}
       {stats && !hasNothingTracked && (
