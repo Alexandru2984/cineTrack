@@ -102,6 +102,10 @@ and release versions follow semantic versioning.
 
 ### Fixed
 
+- The Android build no longer fails when Maven Central misses one request.
+  expo-updates brings a library that asks for another by a range of versions,
+  which was looked up in every build; it is now pinned to the only version in
+  that range.
 - The yearly recap no longer counts old history as this year's watching. Marking
   a whole series dates every episode to that moment, so an account could show
   hundreds of hours on one day. Days holding more than 16 hours are left out of
