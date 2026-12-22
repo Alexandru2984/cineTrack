@@ -576,7 +576,7 @@ pub async fn recommendation_seed(
             SELECT
                 wh.media_id,
                 max(wh.watched_at) AS last_watched,
-                count(*) FILTER (WHERE wh.watched_at > NOW() - INTERVAL '60 days')
+                count(*) FILTER (WHERE wh.date_known AND wh.watched_at > NOW() - INTERVAL '60 days')
                     AS recent_episodes
             FROM watch_history wh
             WHERE wh.user_id = $1
@@ -667,7 +667,7 @@ async fn load_seed(pool: &PgPool, user_id: Uuid) -> Result<Option<SeedRow>, sqlx
 
 /// The TMDB ids the viewer already tracks for a media type, used to drop
 /// recommendations they have already seen.
-async fn load_tracked_tmdb_ids(
+pub(crate) async fn load_tracked_tmdb_ids(
     pool: &PgPool,
     user_id: Uuid,
     media_type: &str,

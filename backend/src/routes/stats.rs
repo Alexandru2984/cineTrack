@@ -50,6 +50,12 @@ async fn my_stats(
     let offset = offset_minutes(&query);
     let user_id = require_auth(&req).await?;
 
+    let library_size =
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM user_media WHERE user_id = $1")
+            .bind(user_id)
+            .fetch_one(pool.get_ref())
+            .await?;
+
     let total_movies = sqlx::query_scalar::<_, i64>(
         "SELECT COUNT(*) FROM user_media um JOIN media m ON um.media_id = m.id WHERE um.user_id = $1 AND m.media_type = 'movie' AND um.status = 'completed'"
     )
@@ -150,7 +156,7 @@ async fn my_stats(
     let streak_data = sqlx::query_as::<_, (NaiveDate,)>(
         r#"SELECT DISTINCT ((watched_at AT TIME ZONE 'UTC') + make_interval(mins => $2))::date
                AS watch_date
-        FROM watch_history WHERE user_id = $1
+        FROM watch_history WHERE user_id = $1 AND date_known
         ORDER BY watch_date DESC"#,
     )
     .bind(user_id)
@@ -161,6 +167,7 @@ async fn my_stats(
     let (current_streak, longest_streak) = calculate_streaks_at(&streak_data, local_today(offset));
 
     Ok(HttpResponse::Ok().json(UserStats {
+        library_size,
         total_movies,
         total_shows,
         total_episodes,
@@ -268,6 +275,7 @@ async fn my_heatmap(
             COUNT(*)::bigint AS count
         FROM watch_history
         WHERE user_id = $1
+          AND date_known
           AND watched_at >= (($2::date::timestamp - make_interval(mins => $4)) AT TIME ZONE 'UTC')
           AND watched_at < ((($3::date + 1)::timestamp - make_interval(mins => $4)) AT TIME ZONE 'UTC')
         GROUP BY watch_date
@@ -343,7 +351,7 @@ async fn my_monthly(
         FROM watch_history wh
         JOIN media m ON wh.media_id = m.id
         LEFT JOIN episodes e ON wh.episode_id = e.id
-        WHERE wh.user_id = $1
+        WHERE wh.user_id = $1 AND wh.date_known
         GROUP BY month
         ORDER BY month DESC
         LIMIT 12"#,

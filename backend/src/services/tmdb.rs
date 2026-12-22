@@ -1115,6 +1115,125 @@ impl TmdbService {
         Ok(services)
     }
 
+    /// Films and series almost everybody has heard of, mixed, for a new member
+    /// to tap the ones they have seen. By number of votes: `popularity` is what
+    /// is in the news this week.
+    pub async fn get_well_known(
+        &self,
+        pool: &PgPool,
+        language: Option<&str>,
+    ) -> Result<Vec<TmdbSearchResult>, AppError> {
+        let language = Self::canonical_language(language);
+        let cache_key = Self::provider_cache_key("well_known", &[&language]);
+        let cached =
+            Self::load_provider_response::<Vec<TmdbSearchResult>>(pool, &cache_key).await?;
+        if let Some(cached) = &cached {
+            if cached.expires_at >= Utc::now() {
+                return Ok(cached.value.clone());
+            }
+        }
+
+        let since = (Utc::now() - chrono::Duration::days(730))
+            .format("%Y-%m-%d")
+            .to_string();
+        let page = |media_type: &'static str, language: &str, page: &str, more: &[(&str, &str)]| {
+            let request = self.authed(
+                self.client
+                    .get(format!("{}/discover/{media_type}", self.base_url))
+                    .query(&[
+                        ("sort_by", "vote_count.desc"),
+                        ("include_adult", "false"),
+                        ("language", language),
+                        ("page", page),
+                    ])
+                    .query(more),
+            );
+            async move {
+                let mut answer: TmdbSearchResponse = self.send_api("discover", request).await?;
+                for result in &mut answer.results {
+                    result.media_type = Some(media_type.to_string());
+                }
+                Ok::<_, AppError>(answer.results)
+            }
+        };
+        // News and talk shows.
+        let series = ("without_genres", "10763,10767");
+        let answers = tokio::try_join!(
+            page("movie", &language, "1", &[]),
+            page("movie", &language, "2", &[]),
+            page("tv", &language, "1", &[series]),
+            page("tv", &language, "2", &[series]),
+            // Always in English: a series nobody translated comes back under
+            // its Japanese name.
+            page(
+                "tv",
+                "en-US",
+                "1",
+                &[("with_genres", "16"), ("with_original_language", "ja")]
+            ),
+            page(
+                "movie",
+                &language,
+                "1",
+                &[("primary_release_date.gte", &since)]
+            ),
+            page(
+                "tv",
+                &language,
+                "1",
+                &[series, ("first_air_date.gte", &since)]
+            ),
+        );
+        let (films, more_films, shows, more_shows, anime, new_films, new_shows) =
+            match (answers, cached) {
+                (Ok(answers), _) => answers,
+                (Err(error), Some(cached)) => {
+                    log::warn!("well known titles fetch failed, serving stale cache: {error}");
+                    return Ok(cached.value);
+                }
+                (Err(error), None) => return Err(error),
+            };
+
+        let mut sources = [
+            films.into_iter().chain(more_films),
+            shows.into_iter().chain(more_shows),
+            anime.into_iter().chain(Vec::new()),
+            new_films.into_iter().chain(Vec::new()),
+            new_shows.into_iter().chain(Vec::new()),
+        ];
+        let mut seen = std::collections::HashSet::new();
+        let mut mixed = Vec::new();
+        loop {
+            let mut taken = 0;
+            for source in &mut sources {
+                if let Some(result) = source.next() {
+                    taken += 1;
+                    if result.poster_path.is_some()
+                        && seen.insert((result.media_type.clone(), result.id))
+                    {
+                        mixed.push(result);
+                    }
+                }
+            }
+            if taken == 0 {
+                break;
+            }
+        }
+        if let Err(error) = Self::store_provider_response(
+            pool,
+            &cache_key,
+            "discover",
+            &mixed,
+            chrono::Duration::days(3),
+            chrono::Duration::days(30),
+        )
+        .await
+        {
+            log::warn!("well known titles cache store failed: {error}");
+        }
+        Ok(mixed)
+    }
+
     /// Map an external id (TVDB/IMDB) to TMDB via `/find`. `source` is e.g.
     /// "tvdb_id" or "imdb_id". Returns matches grouped by media type.
     pub async fn find_by_external_id(

@@ -15,7 +15,7 @@ fn validate_media_type(media_type: &str) -> Result<(), validator::ValidationErro
     }
 }
 
-fn validate_language(language: &str) -> Result<(), validator::ValidationError> {
+pub(crate) fn validate_language(language: &str) -> Result<(), validator::ValidationError> {
     let bytes = language.as_bytes();
     let valid = (bytes.len() == 2 && bytes.iter().all(u8::is_ascii_alphabetic))
         || (bytes.len() == 5

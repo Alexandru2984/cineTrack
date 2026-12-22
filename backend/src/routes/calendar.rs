@@ -146,6 +146,9 @@ macro_rules! up_next_ctes {
     FROM watch_history
     WHERE user_id = $1
     GROUP BY media_id
+    -- Said to have been seen, with its episodes still to be filled in
+    -- (`services::seen`). Its first episode is not what comes next.
+    HAVING NOT BOOL_OR(episode_id IS NULL AND NOT date_known)
 ),
 -- Everything this member has watched, read once.
 --
@@ -242,6 +245,11 @@ next_ids AS (
     JOIN episodes ON episodes.season_id = seasons.id
     WHERE tracked.user_id = $1
       AND tracked.status <> 'dropped'
+      -- Paused is out of the queue, except for an episode asked for by hand.
+      AND (tracked.status <> 'on_hold' OR EXISTS (
+          SELECT 1 FROM episode_plans planned
+          WHERE planned.user_id = $1 AND planned.episode_id = episodes.id
+      ))
       -- Not the date the caller reported. That value decides what counts as
       -- aired, so a client one zone east of the origin network — or one simply
       -- claiming tomorrow — pulls an episode forward by a day.
@@ -293,7 +301,7 @@ withheld AS (
     JOIN first_incomplete ON first_incomplete.media_id = tracked.media_id
     LEFT JOIN next_ids ON next_ids.media_id = tracked.media_id
     WHERE tracked.user_id = $1
-      AND tracked.status <> 'dropped'
+      AND tracked.status NOT IN ('dropped', 'on_hold')
       AND (
           next_ids.media_id IS NULL
           OR first_incomplete.season_number <= next_ids.season_number

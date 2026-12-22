@@ -63,6 +63,45 @@ pub struct CreateTrackingRequest {
     pub media_type: String,
     #[validate(custom(function = "validate_tracking_status"))]
     pub status: String,
+    /// Watched at some point before now, with no date for it. Only with
+    /// `completed`.
+    #[serde(default)]
+    pub seen_before: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DeleteTrackingQuery {
+    /// Also what was marked as seen without a date: taking back a tap on the
+    /// wrong poster, rather than tidying a library.
+    #[serde(default)]
+    pub forget: bool,
+}
+
+#[derive(Debug, Deserialize, Validate)]
+pub struct QuietQuery {
+    #[validate(custom(function = "crate::dto::media::validate_language"))]
+    pub language: Option<String>,
+}
+
+/// Something marked as being watched that has been left alone.
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct QuietItem {
+    pub id: Uuid,
+    pub tmdb_id: i32,
+    pub media_type: String,
+    pub title: String,
+    pub poster_path: Option<String>,
+    pub added_at: chrono::DateTime<chrono::Utc>,
+    pub last_watched_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub season_number: Option<i32>,
+    pub episode_number: Option<i32>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct QuietResponse {
+    /// All of them; `items` holds the first few.
+    pub total: i64,
+    pub items: Vec<QuietItem>,
 }
 
 fn deserialize_nullable_patch<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
@@ -430,6 +469,7 @@ mod tests {
             tmdb_id: 1,
             media_type: "person".to_string(),
             status: "watching".to_string(),
+            seen_before: false,
         };
         assert!(req.validate().is_err());
     }
@@ -440,6 +480,7 @@ mod tests {
             tmdb_id: 0,
             media_type: "movie".to_string(),
             status: "watching".to_string(),
+            seen_before: false,
         };
         assert!(req.validate().is_err());
     }
