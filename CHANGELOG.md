@@ -32,6 +32,12 @@ and release versions follow semantic versioning.
 - Reporting an encrypted message. The reporter discloses that one message
   together with proof of what the sender wrote, so moderation still works on
   content the service cannot read.
+- The yearly recap plays as a full-screen story on the web, one thing at a time,
+  and can be shared: as a picture sized for Instagram, Facebook and WhatsApp
+  stories, or as a public link that shows its own card when pasted into a chat.
+  The link is off until its owner turns it on, names nobody unless asked to, and
+  a link that was turned off never works again. The dashboard announces the
+  recap from December to the middle of January.
 
 ### Changed
 
@@ -64,6 +70,13 @@ and release versions follow semantic versioning.
 
 ### Fixed
 
+- The yearly recap no longer counts old history as this year's watching. Marking
+  a whole series dates every episode to that moment, so an account could show
+  hundreds of hours on one day. Days holding more than 16 hours are left out of
+  the recap, which says how many plays that was; the statistics page is
+  unchanged.
+- In January the web recap opens on the year that just ended instead of an empty
+  new one.
 - A series added to a library soon after it was refreshed as an untracked
   title waited up to a day for its next schedule refresh. It now follows the
   six-hour cadence of tracked series from the moment it is tracked, so its

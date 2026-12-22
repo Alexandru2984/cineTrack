@@ -20,7 +20,7 @@ import type {
  *  open across a daylight-saving change — sends the offset that is true now.
  *  It is in the query key so the cached answer belongs to the offset it was
  *  fetched for. */
-function utcOffsetMinutes(): number {
+export function utcOffsetMinutes(): number {
   return -new Date().getTimezoneOffset();
 }
 
