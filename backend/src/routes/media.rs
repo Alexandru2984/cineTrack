@@ -7,6 +7,7 @@ use crate::dto::media::*;
 use crate::errors::AppError;
 use crate::middleware::auth::require_auth;
 use crate::models::{Episode, Media, Season};
+use crate::routes::cards;
 use crate::services::catalog;
 use crate::services::discovery as discovery_service;
 use crate::services::tmdb::TmdbService;
@@ -22,6 +23,10 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
             )
             .route("/episodes/{episode_id}", web::get().to(get_episode_detail))
             .route(
+                "/episodes/{episode_id}/card.png",
+                web::get().to(cards::episode),
+            )
+            .route(
                 "/episodes/{episode_id}/reaction",
                 web::put().to(set_episode_reaction),
             )
@@ -30,6 +35,7 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
                 web::delete().to(remove_episode_reaction),
             )
             .route("/{id}", web::get().to(get_detail))
+            .route("/{id}/card.png", web::get().to(cards::title))
             .route("/{id}/watch-providers", web::get().to(get_watch_providers))
             .route(
                 "/{id}/community-rating",

@@ -4,37 +4,13 @@
 //! and a landscape one a messenger shows when a recap link is pasted. Drawn
 //! here rather than in each client so the web, the phone and a preview crawler,
 //! which runs no JavaScript, all get the same picture.
-//!
-//! The page is an SVG drawn by `resvg`, with its two fonts compiled in and the
-//! posters handed over as bytes. The renderer can reach neither the disk nor
-//! the network: `poster_resolver` answers for every image address and knows
-//! only the posters it was given.
-
-use std::sync::{Arc, LazyLock};
-
-use resvg::{tiny_skia, usvg};
 
 use crate::dto::stats::WrappedStats;
 use crate::routes::title_pages::{escape, Language};
+use crate::services::share_card::{background, drawable, fitted, paint, Picture, DISPLAY, TEXT};
 
 /// How many of the top titles are pictured.
 pub const POSTERS: usize = 3;
-
-static FONTS: LazyLock<usvg::FontdbResolver> = LazyLock::new(|| {
-    usvg::FontdbResolver::new(|| {
-        let mut fonts = usvg::fontdb::Database::new();
-        for font in [
-            include_bytes!("../../assets/fonts/InterDisplay-ExtraBold.ttf").as_slice(),
-            include_bytes!("../../assets/fonts/Inter-SemiBold.ttf").as_slice(),
-        ] {
-            fonts.load_font_data(font.to_vec());
-        }
-        fonts
-    })
-});
-
-const DISPLAY: &str = r#"font-family="Inter Display" font-weight="800""#;
-const TEXT: &str = r#"font-family="Inter" font-weight="600""#;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layout {
@@ -43,9 +19,6 @@ pub enum Layout {
     /// 1200x630, the shape link previews are cropped to.
     Preview,
 }
-
-/// A poster and the content type it was stored with.
-pub type Poster = (Vec<u8>, &'static str);
 
 struct Words {
     heading: &'static str,
@@ -84,7 +57,7 @@ fn words(language: Language) -> Words {
 pub fn render(
     recap: &WrappedStats,
     username: Option<&str>,
-    posters: Vec<Option<Poster>>,
+    posters: Vec<Option<Picture>>,
     language: Language,
     layout: Layout,
 ) -> anyhow::Result<Vec<u8>> {
@@ -96,40 +69,7 @@ pub fn render(
         Layout::Preview => preview(recap, username, &present, &words(language)),
     };
 
-    let resolvers = usvg::Resolvers {
-        image_href: poster_resolver(posters),
-        font: &*FONTS,
-    };
-    let tree = usvg::Tree::from_str(&svg, &usvg::Options::default(), &resolvers)?;
-    let size = tree.size().to_int_size();
-    let mut pixmap = tiny_skia::Pixmap::new(size.width(), size.height())
-        .ok_or_else(|| anyhow::anyhow!("recap card has no size"))?;
-    resvg::render(&tree, tiny_skia::Transform::default(), &mut pixmap.as_mut());
-    Ok(pixmap.encode_png()?)
-}
-
-/// Resolve `poster:N` to the poster handed over, and nothing else to anything.
-fn poster_resolver(posters: Vec<Option<Poster>>) -> usvg::ImageHrefResolver<'static> {
-    let posters: Vec<Option<usvg::ImageKind>> = posters
-        .into_iter()
-        .map(|poster| {
-            let (bytes, content_type) = poster?;
-            let bytes = Arc::new(bytes);
-            match content_type {
-                "image/jpeg" => Some(usvg::ImageKind::JPEG(bytes)),
-                "image/png" => Some(usvg::ImageKind::PNG(bytes)),
-                "image/webp" => Some(usvg::ImageKind::WEBP(bytes)),
-                _ => None,
-            }
-        })
-        .collect();
-    usvg::ImageHrefResolver {
-        resolve_data: Box::new(|_, _, _, _| None),
-        resolve_string: Box::new(move |href, _, _| {
-            let index: usize = href.strip_prefix("poster:")?.parse().ok()?;
-            posters.get(index)?.clone()
-        }),
-    }
+    paint(&svg, posters)
 }
 
 /// Where one poster sits: its centre, its width, and how far it leans.
@@ -170,20 +110,6 @@ fn posters_svg(titles: usize, present: &[bool], places: [Place; POSTERS]) -> Str
         svg.push_str("</g>");
     }
     svg
-}
-
-fn background(width: u32, height: u32) -> String {
-    format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">
-<defs>
-<linearGradient id="base" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="#3b0f8c"/><stop offset="0.55" stop-color="#1c0b3d"/><stop offset="1" stop-color="#0b0616"/></linearGradient>
-<radialGradient id="violet" cx="0.85" cy="0.12" r="0.75"><stop offset="0" stop-color="#8b5cf6" stop-opacity="0.75"/><stop offset="1" stop-color="#8b5cf6" stop-opacity="0"/></radialGradient>
-<radialGradient id="pink" cx="0.05" cy="0.85" r="0.6"><stop offset="0" stop-color="#db2777" stop-opacity="0.45"/><stop offset="1" stop-color="#db2777" stop-opacity="0"/></radialGradient>
-</defs>
-<rect width="100%" height="100%" fill="url(#base)"/>
-<rect width="100%" height="100%" fill="url(#violet)"/>
-<rect width="100%" height="100%" fill="url(#pink)"/>"##
-    )
 }
 
 fn stats(recap: &WrappedStats, words: &Words) -> Vec<(String, &'static str)> {
@@ -245,7 +171,7 @@ fn story(recap: &WrappedStats, username: Option<&str>, present: &[bool], words: 
             },
         ],
     ));
-    if let Some(top) = recap.top_shows.first() {
+    if let Some(top) = recap.top_shows.first().filter(|top| drawable(&top.title)) {
         // A long title is set smaller before any of it is cut.
         let size = if fitted(&top.title, 900.0, 58.0) == top.title {
             58
@@ -360,37 +286,11 @@ fn grouped(value: i64, separator: char) -> String {
     text
 }
 
-/// Cut a line to `width`, by a rough width per character.
-///
-/// SVG text does not wrap or clip, so a long title would run off the card. The
-/// estimate only has to err on the wide side.
-fn fitted(text: &str, width: f32, size: f32) -> String {
-    let advance = |character: char| {
-        size * match character {
-            'i' | 'j' | 'l' | 't' | 'f' | 'r' | 'I' | ' ' | '.' | ',' | ':' | '\'' | '!' => 0.34,
-            'm' | 'w' | 'M' | 'W' | '@' => 0.94,
-            character if character.is_uppercase() => 0.7,
-            _ => 0.58,
-        }
-    };
-    if text.chars().map(advance).sum::<f32>() <= width {
-        return text.to_string();
-    }
-    let mut used = advance('…');
-    let kept: String = text
-        .chars()
-        .take_while(|character| {
-            used += advance(*character);
-            used <= width
-        })
-        .collect();
-    format!("{}…", kept.trim_end())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::dto::stats::{GenreDistribution, WrappedTitle};
+    use crate::services::share_card::dimensions;
 
     fn recap(titles: &[&str]) -> WrappedStats {
         WrappedStats {
@@ -430,13 +330,6 @@ mod tests {
         }
     }
 
-    /// Width and height from a PNG's header.
-    fn dimensions(png: &[u8]) -> (u32, u32) {
-        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
-        let number = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
-        (number(16), number(20))
-    }
-
     #[test]
     fn both_cards_are_the_size_their_platforms_expect() {
         let recap = recap(&["Severance", "Andor", "The Bear"]);
@@ -447,44 +340,6 @@ mod tests {
             let png = render(&recap, None, vec![], Language::Ro, layout).unwrap();
             assert_eq!(dimensions(&png), size);
         }
-    }
-
-    #[test]
-    fn zz_tmp_visual() {
-        let Ok(dir) = std::env::var("CARD_OUT") else {
-            return;
-        };
-        let load = || -> Vec<Option<Poster>> {
-            (0..3)
-                .map(|i| {
-                    std::fs::read(format!("{dir}/p{i}.jpg"))
-                        .ok()
-                        .map(|b| (b, "image/jpeg"))
-                })
-                .collect()
-        };
-        let r = recap(&[
-            "The Lord of the Rings: The Rings of Power",
-            "Andor",
-            "The Bear",
-        ]);
-        let at = std::time::Instant::now();
-        std::fs::write(
-            format!("{dir}/story.png"),
-            render(&r, None, load(), Language::Ro, Layout::Story).unwrap(),
-        )
-        .unwrap();
-        eprintln!("story {:?}", at.elapsed());
-        std::fs::write(
-            format!("{dir}/preview.png"),
-            render(&r, Some("ana_maria"), load(), Language::Ro, Layout::Preview).unwrap(),
-        )
-        .unwrap();
-        std::fs::write(
-            format!("{dir}/plain.png"),
-            render(&r, None, vec![], Language::En, Layout::Preview).unwrap(),
-        )
-        .unwrap();
     }
 
     #[test]
@@ -504,30 +359,6 @@ mod tests {
         render(&recap, None, broken, Language::En, Layout::Story).unwrap();
         let svg = story(&recap, None, &[], &words(Language::En));
         assert!(!svg.contains("<image"), "a title must not become markup");
-    }
-
-    #[test]
-    fn only_the_posters_handed_over_can_be_drawn() {
-        let resolver = poster_resolver(vec![Some((vec![1], "image/png")), None]);
-        let resolvers = usvg::Resolvers::default();
-        let options = usvg::Options::default();
-        let resolve = |href: &str| (resolver.resolve_string)(href, &options, &resolvers);
-        assert!(resolve("poster:0").is_some());
-        for href in [
-            "poster:1",
-            "poster:2",
-            "/etc/passwd",
-            "https://example.com/a.png",
-        ] {
-            assert!(resolve(href).is_none(), "{href}");
-        }
-    }
-
-    #[test]
-    fn long_titles_are_cut_and_short_ones_are_not() {
-        assert_eq!(fitted("Andor", 900.0, 58.0), "Andor");
-        let long = fitted(&"A Very Long Title ".repeat(10), 900.0, 58.0);
-        assert!(long.ends_with('…') && long.chars().count() < 40, "{long}");
     }
 
     #[test]

@@ -24,13 +24,24 @@ use crate::errors::AppError;
 /// Fewer events than this say nothing about a habit.
 const MIN_WATCHES_FOR_HABITS: i64 = 10;
 
+/// What a genre of `m` is called, `genre` being one entry of its `genres`.
+///
+/// Anime is Animation made in Japanese, as the library's filter has it: TMDB
+/// has no genre for it, and "Animation" is not what anyone calls it.
+macro_rules! genre_name {
+    () => {
+        "CASE WHEN genre->>'id' = '16' AND m.original_language = 'ja' THEN 'Anime' ELSE genre->>'name' END"
+    };
+}
+pub(crate) use genre_name;
+
 /// Every query here reads the same rows, so the filter is written once.
 ///
 /// `$1` member, `$2` first day, `$3` last day, `$4` minutes from UTC. The year
 /// is a half-open timestamp range rather than `EXTRACT(YEAR ...)`, so the
 /// `(user_id, watched_at)` index can satisfy it.
 macro_rules! from_watched {
-    ($query:literal) => {
+    ($($query:expr),+) => {
         concat!(
             r#"WITH events AS (
                 SELECT wh.media_id,
@@ -49,7 +60,7 @@ macro_rules! from_watched {
                 FROM events
             ),
             watched AS (SELECT * FROM dated WHERE day_minutes <= 16 * 60) "#,
-            $query
+            $($query),+
         )
     };
 }
@@ -66,8 +77,8 @@ pub async fn load(
 
     // Binds the four parameters every query shares.
     macro_rules! recap_query {
-        ($row:ty, $query:literal) => {
-            sqlx::query_as::<_, $row>(from_watched!($query))
+        ($row:ty, $($query:expr),+) => {
+            sqlx::query_as::<_, $row>(from_watched!($($query),+))
                 .bind(user_id)
                 .bind(start)
                 .bind(end)
@@ -98,7 +109,9 @@ pub async fn load(
     // Once per title: a long series is not thirty votes for its genre.
     let top_genres = recap_query!(
         (String, i64),
-        r#"SELECT genre->>'name' AS genre_name, COUNT(*)::bigint
+        "SELECT ",
+        genre_name!(),
+        r#" AS genre_name, COUNT(*)::bigint
            FROM (SELECT DISTINCT media_id FROM watched) titles
            JOIN media m ON m.id = titles.media_id,
            jsonb_array_elements(

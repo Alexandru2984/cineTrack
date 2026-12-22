@@ -5595,6 +5595,16 @@ async fn test_recap_leaves_out_days_that_hold_more_than_anyone_could_watch() {
     let show = insert_recap_title(&pool, 883001, "tv", "Watched Show", "ja").await;
     let old = insert_recap_title(&pool, 883002, "tv", "Filled In Show", "en").await;
     let film = insert_recap_title(&pool, 883003, "movie", "Watched Film", "en").await;
+    // Animation is anime when it was made in Japanese, and only then.
+    for media in [show, film] {
+        sqlx::query(
+            r#"UPDATE media SET genres = '[{"id": 16, "name": "Animation"}]' WHERE id = $1"#,
+        )
+        .bind(media)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
 
     // Seventeen hours on one day, then sixteen, which is still allowed.
     insert_watches(&pool, user_id, old, "2023-02-01T12:00:00Z", 17).await;
@@ -5634,6 +5644,10 @@ async fn test_recap_leaves_out_days_that_hold_more_than_anyone_could_watch() {
     assert_eq!(monthly, 17);
     assert_eq!(body["top_shows"].as_array().unwrap().len(), 2);
     assert_eq!(body["top_shows"][0]["title"], "Watched Show");
+    assert_eq!(
+        body["top_genres"],
+        json!([{"genre": "Animation", "count": 1}, {"genre": "Anime", "count": 1}])
+    );
 
     assert_eq!(body["busiest_day"]["date"], "2023-05-06");
     assert_eq!(body["busiest_day"]["count"], 16);
@@ -5796,6 +5810,76 @@ async fn test_recap_card_is_the_members_own_picture() {
     let resp =
         actix_test::call_service(&app, card(2022).insert_header(signed_in).to_request()).await;
     assert_eq!(resp.status(), 404);
+}
+
+/// A picture of a title or an episode is drawn for whoever is signed in, from
+/// what the catalogue holds, and is kept by nobody.
+#[actix_web::test]
+#[ignore = "requires test DB"]
+async fn test_title_and_episode_cards_are_drawn_for_the_member_who_asks() {
+    let pool = setup_pool().await;
+    clean_db(&pool).await;
+    let app = actix_test::init_service(create_app(pool.clone())).await;
+    let (token, _, user_id) = register_user(&app, "sender", "sender@mailbox.dev", "Pass1234").await;
+    let user_id = Uuid::parse_str(&user_id).unwrap();
+    let show = insert_recap_title(&pool, 886001, "tv", "Card Show", "ja").await;
+    sqlx::query(
+        r#"INSERT INTO user_media (user_id, media_id, status, rating, completed_at)
+        VALUES ($1, $2, 'completed', 9, '2023-05-06')"#,
+    )
+    .bind(user_id)
+    .bind(show)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let episode = sqlx::query_scalar::<_, Uuid>(
+        r#"WITH season AS (
+            INSERT INTO seasons (media_id, season_number, name, episode_count)
+            VALUES ($1, 1, 'Season 1', 1) RETURNING id
+        )
+        INSERT INTO episodes (season_id, episode_number, name, air_date)
+        SELECT id, 1, 'The Start', '2023-05-01' FROM season RETURNING id"#,
+    )
+    .bind(show)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let get = |path: &str| {
+        actix_test::TestRequest::get()
+            .uri(&format!("/api/media/{path}"))
+            .peer_addr(peer_addr())
+    };
+    let bearer = ("Authorization", format!("Bearer {token}"));
+    let title = "886001/card.png?type=tv&lang=ro&language=ro-RO".to_string();
+    let episode_card = format!("episodes/{episode}/card.png?lang=en");
+
+    for path in [&title, &episode_card] {
+        let resp = actix_test::call_service(&app, get(path).to_request()).await;
+        assert_eq!(resp.status(), 401, "{path}");
+
+        let req = get(path).insert_header(bearer.clone()).to_request();
+        let resp = actix_test::call_service(&app, req).await;
+        assert_eq!(resp.status(), 200, "{path}");
+        assert_eq!(resp.headers().get("Content-Type").unwrap(), "image/png");
+        assert_eq!(
+            resp.headers().get("Cache-Control").unwrap(),
+            "private, no-store"
+        );
+        let png = actix_test::read_body(resp).await;
+        assert_eq!(&png[..4], b"\x89PNG");
+    }
+
+    // The same number names a film nobody here has opened, and an episode that
+    // does not exist has no picture.
+    for path in [
+        "886001/card.png?type=movie".to_string(),
+        format!("episodes/{}/card.png", Uuid::new_v4()),
+    ] {
+        let req = get(&path).insert_header(bearer.clone()).to_request();
+        let resp = actix_test::call_service(&app, req).await;
+        assert_eq!(resp.status(), 404, "{path}");
+    }
 }
 
 #[actix_web::test]
