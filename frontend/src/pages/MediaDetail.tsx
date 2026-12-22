@@ -14,6 +14,7 @@ import {
   useWatchedEpisodes,
 } from '@/hooks/useTracking';
 import { LoadingSpinner } from '@/components/LoadingSpinner';
+import { TitleCardButton } from '@/components/TitleCardButton';
 import { AddToListDialog } from '@/components/AddToListDialog';
 import { WatchProviders } from '@/components/WatchProviders';
 import { CommunityRating } from '@/components/CommunityRating';
@@ -346,6 +347,12 @@ export default function MediaDetail() {
                   {mediaType === 'tv' ? t('media.rewatchShow') : t('media.rewatchMovie')}
                 </button>
               ) : null}
+              <TitleCardButton
+                path={String(media.tmdb_id)}
+                type={mediaType}
+                says={`${trackingStatus}:${tracking.data?.rating}`}
+                name={String(media.tmdb_id)}
+              />
             </div>
             {listFeedback ? (
               <p className="text-sm text-emerald-600 dark:text-emerald-400" role="status">

@@ -12,6 +12,7 @@ import { Link, useParams } from 'react-router';
 
 import { EpisodeReactions } from '@/components/EpisodeReactions';
 import { LoadingSpinner } from '@/components/LoadingSpinner';
+import { TitleCardButton } from '@/components/TitleCardButton';
 import {
   useMarkCalendarEpisodeWatched,
   useSetEpisodePlanned,
@@ -128,6 +129,11 @@ export default function EpisodeDetailPage() {
                 {item.is_watched ? t('media.watched') : t('media.markWatched')}
               </button>
             )}
+            <TitleCardButton
+              path={`episodes/${item.episode_id}`}
+              says={`${item.is_watched}:${item.is_planned}`}
+              name={`${item.tmdb_id}-${code}`}
+            />
           </div>
           {!canManage && (
             <p className="mt-3 text-xs text-[hsl(var(--muted-foreground))]">

@@ -15,8 +15,8 @@ vi.mock('@/hooks/useStats', () => ({
 vi.mock('@/components/recap/RecapSharePanel', () => ({
   RecapSharePanel: () => <div>share panel</div>,
 }));
-vi.mock('@/components/recap/ShareImageButton', () => ({
-  ShareImageButton: () => <div>share image</div>,
+vi.mock('@/components/recap/RecapImageButton', () => ({
+  RecapImageButton: () => <div>share image</div>,
 }));
 
 const FULL: WrappedStats = {
