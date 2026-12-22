@@ -36,6 +36,17 @@ const titleSchema = z.object({
   count: nonNegativeInteger,
 });
 
+const busiestDaySchema = z.object({
+  date: calendarDateSchema,
+  count: nonNegativeInteger,
+  hours: z.number().finite().nonnegative(),
+});
+
+const languageSchema = z.object({
+  code: z.string().trim().min(1).max(10),
+  count: nonNegativeInteger,
+});
+
 const wrappedStatsSchema = z
   .object({
     year: z.number().int().min(1900).max(2100),
@@ -57,6 +68,13 @@ const wrappedStatsSchema = z
         }),
       )
       .length(12),
+    busiest_day: busiestDaySchema.nullable(),
+    peak_weekday: z.number().int().min(1).max(7).nullable(),
+    peak_hour: z.number().int().min(0).max(23).nullable(),
+    shows_completed: nonNegativeInteger,
+    language_count: nonNegativeInteger,
+    languages: z.array(languageSchema).max(5),
+    backfilled_watches: nonNegativeInteger,
   })
   .superRefine((value, context) => {
     const months = new Set(value.monthly.map((entry) => entry.month));

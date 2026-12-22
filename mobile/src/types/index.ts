@@ -686,4 +686,19 @@ export interface WrappedStats {
   top_genres: GenreDistribution[];
   top_shows: WrappedTitle[];
   monthly: WrappedMonth[];
+  busiest_day: { date: string; count: number; hours: number } | null;
+  /** 1 (Monday) to 7; null until there is enough history for a habit. */
+  peak_weekday: number | null;
+  peak_hour: number | null;
+  shows_completed: number;
+  language_count: number;
+  languages: { code: string; count: number }[];
+  /** Left out of every figure above: more in a day than anybody could watch. */
+  backfilled_watches: number;
+}
+
+export interface RecapShare {
+  id: string;
+  year: number;
+  show_username: boolean;
 }

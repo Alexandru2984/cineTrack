@@ -32,6 +32,13 @@ function recap(overrides: Record<string, unknown> = {}) {
       month: index + 1,
       count: index,
     })),
+    busiest_day: { date: '2026-06-06', count: 8, hours: 6.5 },
+    peak_weekday: 6,
+    peak_hour: 22,
+    shows_completed: 3,
+    language_count: 2,
+    languages: [{ code: 'en', count: 6 }],
+    backfilled_watches: 0,
     ...overrides,
   };
 }
