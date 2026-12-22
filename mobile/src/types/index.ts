@@ -281,6 +281,25 @@ export interface DiscoveryResponse {
   because_you_watched?: BecauseYouWatched | null;
 }
 
+/** Something marked as being watched that has been left alone. */
+export interface QuietItem {
+  id: string;
+  tmdb_id: number;
+  media_type: 'movie' | 'tv';
+  title: string;
+  poster_path: string | null;
+  added_at: string;
+  last_watched_at: string | null;
+  season_number: number | null;
+  episode_number: number | null;
+}
+
+export interface QuietResponse {
+  /** All of them; `items` holds the first few. */
+  total: number;
+  items: QuietItem[];
+}
+
 export interface TrackingItem {
   id: string;
   media_id: string;
@@ -702,6 +721,8 @@ export interface CalendarWatchResponse {
 }
 
 export interface UserStats {
+  /** Everything on the list, whatever its status. */
+  library_size: number;
   total_movies: number;
   total_shows: number;
   total_episodes: number;
