@@ -25,6 +25,7 @@ production/EAS procedure is documented in
 - **Detailed Stats** — Total watch time, streak tracking, genre distribution, monthly activity charts
 - **Yearly Recap** — The year as a full-screen story: hours, most-watched titles, genres, longest binge, viewing habits, languages, and streaks. It can be shared as a story-sized picture or as an opt-in public link with its own preview card. Days filled in with old history are left out
 - **What Do I Watch Tonight** — Three suggestions from your own list, with the reason for each and where to watch it, narrowed by time and genre
+- **Watch Together** — The same question for two: name somebody you follow and who follows you back, and get what is on both lists first, then what is on yours and new to them. What is only on theirs is never shown
 - **Quick Start** — A new account taps well-known posters instead of searching for titles one by one; what was seen long ago is recorded without a made-up date
 - **Library Clean-up** — Titles left as "watching" for two months come up one at a time, to keep, pause or drop
 - **My Services** — Pick the streaming services you have once: tonight's suggestions put first what is on them, and you are told when something on your list arrives on one
@@ -372,7 +373,7 @@ All endpoints except auth (register/login/refresh) require a valid JWT access to
 | Area | Endpoints |
 |------|-----------|
 | **Auth** | Web and native Register/Login/Logout/Refresh, Me, sessions, password reset, email verification (verify/resend), TOTP two-factor (setup/enable/disable) |
-| **Media** | Local catalog search, localized details, Seasons/Episodes, personalized discovery, suggestions for tonight from your own list (`GET /media/tonight`), well-known titles for a new account (`GET /media/well-known`), region-aware watch providers, the member's streaming services (`/media/streaming-services`) |
+| **Media** | Local catalog search, localized details, Seasons/Episodes, personalized discovery, suggestions for tonight from your own list, or for you and a friend (`GET /media/tonight`, `?with=<username>`), well-known titles for a new account (`GET /media/well-known`), region-aware watch providers, the member's streaming services (`/media/streaming-services`) |
 | **Calendar** | Sequential Up Next episodes, full unwatched backlog, upcoming episodes/movies, regional preferences, episode plan/watched actions |
 | **Tracking** | CRUD for user's movie/show list with status, rating, review |
 | **History** | Log watched episodes/movies, show season progress, mark a season watched, or backfill through an episode |

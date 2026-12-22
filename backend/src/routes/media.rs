@@ -204,10 +204,14 @@ async fn tonight(
             media_type: query.media_type.as_deref(),
             genre: query.genre.as_deref(),
             language: query.language.as_deref(),
+            with: query.with.as_deref(),
         },
     )
     .await?;
-    crate::metrics::record_product_action(crate::metrics::ProductAction::TonightViewed);
+    crate::metrics::record_product_action(match query.with {
+        Some(_) => crate::metrics::ProductAction::TogetherViewed,
+        None => crate::metrics::ProductAction::TonightViewed,
+    });
     Ok(HttpResponse::Ok().json(response))
 }
 

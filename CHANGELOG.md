@@ -17,6 +17,10 @@ and release versions follow semantic versioning.
   seen, or wants to see. No dates are asked for, and none are made up: what was
   marked this way counts in totals and hours, and stays out of the streak, the
   heatmap, the recap, and the activity feed.
+- Something to watch together: "What do I watch tonight" can be asked for two.
+  Pick somebody you follow and who follows you back, there or on their profile,
+  and what is on both lists comes first, then what is on yours and new to them.
+  What is only on their list is not shown.
 - Imports from Letterboxd, IMDb, and MyAnimeList, beside TV Time: send the file
   each of them exports, as it is. An import adds to the library and replaces
   nothing in it, so the same file can be sent again. What could not be found is
