@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import {
   Bell,
   ChevronRight,
@@ -12,7 +12,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react-native';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   RefreshControl,
   Pressable,
@@ -85,6 +85,11 @@ export default function HomeScreen() {
   const watchlistItems = watchlist.data ?? [];
 
   const page = useRef<ScrollView>(null);
+  // From the profile of a friend.
+  const { with: friend } = useLocalSearchParams<{ with?: string }>();
+  useEffect(() => {
+    if (friend) page.current?.scrollTo({ y: 0, animated: false });
+  }, [friend]);
   // Stays once offered: the tenth title must not take the posters away from
   // under somebody still tapping them.
   const [offerWall, setOfferWall] = useState(false);
@@ -187,7 +192,7 @@ export default function HomeScreen() {
 
         {stats.data && stats.data.library_size > 0 ? (
           <>
-            <Tonight />
+            <Tonight key={friend} startWith={friend} />
             <RecapBanner />
           </>
         ) : null}

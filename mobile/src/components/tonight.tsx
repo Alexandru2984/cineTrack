@@ -77,7 +77,15 @@ function Providers({ pick }: { pick: TonightPick }) {
   );
 }
 
-function Pick({ pick, onDismiss }: { pick: TonightPick; onDismiss: () => void }) {
+function Pick({
+  pick,
+  friend,
+  onDismiss,
+}: {
+  pick: TonightPick;
+  friend?: string;
+  onDismiss: () => void;
+}) {
   const theme = useTheme();
   const t = useT();
   const { reason, next_episode: next } = pick;
@@ -104,6 +112,10 @@ function Pick({ pick, onDismiss }: { pick: TonightPick; onDismiss: () => void })
             year: 'numeric',
           }).format(new Date(pick.added_at)),
         });
+      case 'on_both':
+        return t(next ? 'tonight.whySamePlace' : 'tonight.whyBoth');
+      case 'new_to_friend':
+        return t('tonight.whyNewToFriend', { name: friend ?? '' });
     }
   };
 
@@ -156,14 +168,15 @@ function Pick({ pick, onDismiss }: { pick: TonightPick; onDismiss: () => void })
   );
 }
 
-function Picks() {
+function Picks({ startWith }: { startWith?: string }) {
   const theme = useTheme();
   const t = useT();
   const [mediaType, setMediaType] = useState<MediaType>();
   const [genre, setGenre] = useState<string>();
+  const [friend, setFriend] = useState(startWith);
   const [round, setRound] = useState(0);
   const [dismissed, setDismissed] = useState<TonightPick[]>([]);
-  const tonight = useTonight(mediaType, genre);
+  const tonight = useTonight(mediaType, genre, friend);
   const dismissal = useDismissRecommendation();
 
   const hidden = new Set(dismissed.map((pick) => pick.media_id));
@@ -173,10 +186,21 @@ function Picks() {
   const last = dismissed.at(-1);
   const filtered = mediaType !== undefined || genre !== undefined;
 
+  const friends = tonight.data?.friends ?? [];
+  // First, where a phone shows them, and still there when the answer is that the
+  // two no longer follow each other.
+  const company = startWith
+    ? [startWith, ...friends.filter((name) => name !== startWith)]
+    : friends;
+
   const narrow = (type: typeof mediaType, to: typeof genre) => {
     setMediaType(type);
     setGenre(to);
     setRound(0);
+  };
+  const watchWith = (name?: string) => {
+    setFriend(name);
+    narrow(undefined, undefined);
   };
   const dismiss = (pick: TonightPick, restore = false) => {
     const without = (list: TonightPick[]) =>
@@ -190,6 +214,27 @@ function Picks() {
 
   return (
     <View style={styles.panel}>
+      {company.length > 0 ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.genres}
+        >
+          {[undefined, ...company].map((name) => (
+            <Chip
+              key={name ?? ''}
+              label={name ? t('tonight.with', { name }) : t('tonight.alone')}
+              selected={friend === name}
+              onPress={() => watchWith(name)}
+            />
+          ))}
+        </ScrollView>
+      ) : null}
+      {friend ? (
+        <AppText variant="caption" muted>
+          {t('tonight.togetherHint', { name: friend })}
+        </AppText>
+      ) : null}
       <View style={styles.chips}>
         {([undefined, 'movie', 'tv'] as const).map((type) => (
           <Chip
@@ -226,7 +271,15 @@ function Picks() {
         <LoadingState />
       ) : picks.length === 0 ? (
         <View style={styles.empty}>
-          <AppText muted>{t(filtered ? 'tonight.noneFiltered' : 'tonight.none')}</AppText>
+          <AppText muted>
+            {t(
+              filtered
+                ? 'tonight.noneFiltered'
+                : friend
+                  ? 'tonight.noneTogether'
+                  : 'tonight.none',
+            )}
+          </AppText>
           <AppButton
             label={t(filtered ? 'tonight.clearFilters' : 'home.onboardingSearch')}
             variant="secondary"
@@ -239,7 +292,12 @@ function Picks() {
       ) : (
         <View style={[styles.picks, { opacity: tonight.isPlaceholderData ? 0.6 : 1 }]}>
           {picks.slice(start, start + ROUND).map((pick) => (
-            <Pick key={pick.media_id} pick={pick} onDismiss={() => dismiss(pick)} />
+            <Pick
+              key={pick.media_id}
+              pick={pick}
+              friend={friend}
+              onDismiss={() => dismiss(pick)}
+            />
           ))}
           {picks.length > ROUND ? (
             <AppButton
@@ -305,11 +363,12 @@ function Picks() {
 }
 
 /** Three titles off the member's own list, for the evening nobody wants to
- *  read all of it. Nothing is asked for until the button is pressed. */
-export function Tonight() {
+ *  read all of it. Nothing is asked for until the button is pressed, except by
+ *  who comes from a friend's profile and has already said what they want. */
+export function Tonight({ startWith }: { startWith?: string }) {
   const theme = useTheme();
   const t = useT();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(startWith !== undefined);
   const Chevron = open ? ChevronUp : ChevronDown;
 
   return (
@@ -332,7 +391,7 @@ export function Tonight() {
         </View>
         <Chevron color={theme.mutedText} size={20} />
       </Pressable>
-      {open ? <Picks /> : null}
+      {open ? <Picks startWith={startWith} /> : null}
     </View>
   );
 }

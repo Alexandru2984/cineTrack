@@ -317,6 +317,13 @@ export const en = {
   tonight: {
     title: 'What do I watch tonight?',
     hint: 'Three suggestions from your own list',
+    alone: 'Just me',
+    with: 'With @{name}',
+    togetherHint: 'First what is on both lists, then what is on yours and new to @{name}. What is only on theirs is not shown.',
+    whyBoth: 'On both your lists',
+    whySamePlace: 'You are both at this episode',
+    whyNewToFriend: 'On your list, new to @{name}',
+    noneTogether: 'Nothing the two of you could start together yet. Add a few titles to "Plan to Watch" and look again.',
     time_any: 'Anything',
     time_movie: 'A film',
     time_tv: 'An episode',
@@ -531,6 +538,8 @@ export const en = {
     loadError: 'Social data could not be loaded',
   },
   profile: {
+    watchTogether: 'What do we watch?',
+    watchTogetherWith: 'What do I watch with {username}?',
     invalidLink: 'This profile link is invalid',
     loading: 'Loading profile',
     loadError: 'Profile could not be loaded',

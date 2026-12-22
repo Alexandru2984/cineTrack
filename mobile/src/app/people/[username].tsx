@@ -6,6 +6,7 @@ import {
   Flag,
   LockKeyhole,
   MessageCircle,
+  Popcorn,
   UserMinus,
   UserPlus,
 } from 'lucide-react-native';
@@ -194,6 +195,20 @@ export default function PublicProfileScreen() {
                     pathname: '/messages/[username]',
                     params: { username: person.username },
                   })
+                }
+                style={styles.primaryAction}
+              />
+            ) : null}
+            {person.is_following && person.is_followed_by ? (
+              <AppButton
+                label={t('profile.watchTogether')}
+                accessibilityLabel={t('profile.watchTogetherWith', {
+                  username: person.username,
+                })}
+                icon={<Popcorn color={theme.text} size={18} />}
+                variant="secondary"
+                onPress={() =>
+                  router.navigate({ pathname: '/(tabs)', params: { with: person.username } })
                 }
                 style={styles.primaryAction}
               />

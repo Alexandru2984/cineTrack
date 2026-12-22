@@ -236,7 +236,9 @@ export type TonightReason =
   | { kind: 'next_episode' }
   | { kind: 'taste'; genres: string[] }
   | { kind: 'well_rated' }
-  | { kind: 'on_list' };
+  | { kind: 'on_list' }
+  | { kind: 'on_both' }
+  | { kind: 'new_to_friend' };
 
 export interface TonightPick {
   media_id: string;
@@ -265,6 +267,8 @@ export interface TonightResponse {
   genres: TonightGenre[];
   /** Whether the member said which services they have. */
   has_services: boolean;
+  /** Those the member follows and is followed by. */
+  friends: string[];
 }
 
 export interface StreamingService extends WatchProviderEntry {
