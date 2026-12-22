@@ -3,8 +3,12 @@
 //! Only what they already put there is suggested. The discovery shelves are for
 //! finding something new; this answers the evening when the list is long and
 //! nobody wants to read it.
+//!
+//! With a friend named, it answers for both: first what is on both lists, then
+//! what is on the member's and new to the friend. What is only on the friend's
+//! list is never shown, nor hinted at.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use chrono::{DateTime, NaiveDate, Utc};
@@ -16,6 +20,7 @@ use crate::dto::media::{
     TonightGenre, TonightNextEpisode, TonightPick, TonightReason, TonightResponse,
     WatchProviderEntry,
 };
+use crate::errors::AppError;
 use crate::routes::calendar::up_next_ctes;
 use crate::routes::hubs::genre_by_id;
 use crate::routes::title_pages::Language;
@@ -25,6 +30,7 @@ use crate::services::{catalog, streaming};
 /// needs no request and no list of what was already shown.
 const MAX_PICKS: usize = 30;
 const MAX_GENRES: usize = 8;
+const MAX_FRIENDS: usize = 50;
 /// Two finished titles or one favourite. Less than that is not a taste, and
 /// saying so to somebody who finished one comedy would be a guess.
 const MIN_TASTE: f64 = 4.0;
@@ -49,6 +55,13 @@ pub struct TonightFilter<'a> {
     /// `anime` or a TMDB genre id, as in the library's filter.
     pub genre: Option<&'a str>,
     pub language: Option<&'a str>,
+    pub with: Option<&'a str>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Company {
+    OnBoth,
+    NewToFriend,
 }
 
 #[derive(Clone, FromRow)]
@@ -68,6 +81,9 @@ struct Candidate {
     episode_number: Option<i32>,
     last_watched_at: Option<DateTime<Utc>>,
     services: Option<Json<Vec<WatchProviderEntry>>>,
+    /// How it stands with the friend, when there is one.
+    #[sqlx(skip)]
+    company: Option<Company>,
 }
 
 impl Candidate {
@@ -89,6 +105,11 @@ impl Candidate {
                 (!name.is_empty()).then(|| (id.to_string(), name.to_string()))
             })
             .collect()
+    }
+
+    /// Where a series was left. None for a film, and before the first episode.
+    fn position(&self) -> Option<(i32, i32)> {
+        self.season_number.zip(self.episode_number)
     }
 
     fn next_episode(&self) -> Option<TonightNextEpisode> {
@@ -251,6 +272,83 @@ async fn load_candidates(
     .await
 }
 
+/// Those the member follows and is followed by. Following a public account asks
+/// nobody, so one direction is not enough to learn anything about a list.
+async fn load_friends(pool: &PgPool, user_id: Uuid) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
+    sqlx::query_as(
+        r#"SELECT friend.id, friend.username
+        FROM follows mine
+        JOIN follows theirs
+          ON theirs.follower_id = mine.following_id
+         AND theirs.following_id = mine.follower_id
+         AND theirs.status = 'accepted'
+        JOIN users friend ON friend.id = mine.following_id
+        WHERE mine.follower_id = $1 AND mine.status = 'accepted'
+        ORDER BY LOWER(friend.username)"#,
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
+}
+
+/// Every title the member has anything to do with.
+async fn load_known(pool: &PgPool, user_id: Uuid) -> Result<HashSet<Uuid>, sqlx::Error> {
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT media_id FROM user_media WHERE user_id = $1
+         UNION
+         SELECT media_id FROM watch_history WHERE user_id = $1",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(ids.into_iter().collect())
+}
+
+/// Leaves what two people can put on without one of them skipping or repeating
+/// anything.
+fn for_both(
+    mine: Vec<Candidate>,
+    theirs: &[Candidate],
+    known_to_them: &HashSet<Uuid>,
+) -> Vec<Candidate> {
+    let theirs: HashMap<Uuid, Option<(i32, i32)>> = theirs
+        .iter()
+        .map(|candidate| (candidate.media_id, candidate.position()))
+        .collect();
+    mine.into_iter()
+        .filter_map(|candidate| {
+            let company = match theirs.get(&candidate.media_id) {
+                Some(position) if *position == candidate.position() => Company::OnBoth,
+                None if candidate.position().is_none()
+                    && !known_to_them.contains(&candidate.media_id) =>
+                {
+                    Company::NewToFriend
+                }
+                _ => return None,
+            };
+            Some(Candidate {
+                company: Some(company),
+                ..candidate
+            })
+        })
+        .collect()
+}
+
+/// One weighs as much as the other, however much longer their history is.
+fn shared_taste(
+    mine: &HashMap<String, f64>,
+    theirs: &HashMap<String, f64>,
+) -> HashMap<String, f64> {
+    let mut shared = HashMap::new();
+    for taste in [mine, theirs] {
+        let strongest = taste.values().copied().fold(0.0, f64::max);
+        for (key, weight) in taste {
+            *shared.entry(key.clone()).or_insert(0.0) += weight / strongest;
+        }
+    }
+    shared
+}
+
 /// The same number between 0 and 1 for a title all day, another tomorrow.
 fn daily_draw(media_id: Uuid, day: NaiveDate) -> f64 {
     let mut hasher = DefaultHasher::new();
@@ -278,6 +376,11 @@ fn reason(
     taste: &HashMap<String, f64>,
     language: Language,
 ) -> TonightReason {
+    match candidate.company {
+        Some(Company::OnBoth) => return TonightReason::OnBoth,
+        Some(Company::NewToFriend) => return TonightReason::NewToFriend,
+        None => {}
+    }
     if candidate.next_episode().is_some() {
         return TonightReason::NextEpisode;
     }
@@ -320,6 +423,8 @@ fn reason(
 ///
 /// Of each kind, what is on the member's own services comes before the rest,
 /// however good the rest is: it is the evening that is being filled.
+///
+/// With a friend, everything on both lists goes before anything on one.
 fn choose(
     candidates: Vec<Candidate>,
     taste: &HashMap<String, f64>,
@@ -377,40 +482,47 @@ fn choose(
             .then_with(|| left.2.media_id.cmp(&right.2.media_id))
     });
 
-    let mut queues = [Vec::new(), Vec::new(), Vec::new()];
+    let mut queues: [Vec<_>; 6] = Default::default();
     for (_, genres, candidate) in scored {
         let queue = match (candidate.media_type.as_str(), candidate.next_episode()) {
             ("movie", _) => 0,
             (_, None) => 1,
             (_, Some(_)) => 2,
         };
+        let queue = if candidate.company == Some(Company::NewToFriend) {
+            queue + 3
+        } else {
+            queue
+        };
         queues[queue].push((genres, candidate));
     }
     let mut queues = queues.map(Vec::into_iter);
     let mut picks = Vec::new();
-    loop {
-        let before = picks.len();
-        for queue in &mut queues {
-            if let Some((genres, candidate)) = queue.next() {
-                let reason = reason(&candidate, &genres, taste, language);
-                picks.push(TonightPick {
-                    next_episode: candidate.next_episode(),
-                    media_id: candidate.media_id,
-                    tmdb_id: candidate.tmdb_id,
-                    media_type: candidate.media_type,
-                    title: candidate.title,
-                    poster_path: candidate.poster_path,
-                    release_date: candidate.release_date,
-                    runtime_minutes: candidate.runtime_minutes.filter(|minutes| *minutes > 0),
-                    vote_average: candidate.vote_average.filter(|vote| *vote > 0.0),
-                    added_at: candidate.added_at,
-                    reason,
-                    services: candidate.services.map_or_else(Vec::new, |Json(list)| list),
-                });
+    for round in queues.chunks_mut(3) {
+        loop {
+            let before = picks.len();
+            for queue in &mut *round {
+                if let Some((genres, candidate)) = queue.next() {
+                    let reason = reason(&candidate, &genres, taste, language);
+                    picks.push(TonightPick {
+                        next_episode: candidate.next_episode(),
+                        media_id: candidate.media_id,
+                        tmdb_id: candidate.tmdb_id,
+                        media_type: candidate.media_type,
+                        title: candidate.title,
+                        poster_path: candidate.poster_path,
+                        release_date: candidate.release_date,
+                        runtime_minutes: candidate.runtime_minutes.filter(|minutes| *minutes > 0),
+                        vote_average: candidate.vote_average.filter(|vote| *vote > 0.0),
+                        added_at: candidate.added_at,
+                        reason,
+                        services: candidate.services.map_or_else(Vec::new, |Json(list)| list),
+                    });
+                }
             }
-        }
-        if picks.len() == before || picks.len() >= MAX_PICKS {
-            break;
+            if picks.len() == before || picks.len() >= MAX_PICKS {
+                break;
+            }
         }
     }
     picks.truncate(MAX_PICKS);
@@ -433,6 +545,7 @@ fn choose(
         picks,
         genres,
         has_services: false,
+        friends: Vec::new(),
     }
 }
 
@@ -440,9 +553,23 @@ pub async fn load_tonight(
     pool: &PgPool,
     user_id: Uuid,
     filter: TonightFilter<'_>,
-) -> Result<TonightResponse, sqlx::Error> {
-    let country_code = streaming::country(pool, user_id).await?;
-    let (taste, candidates, has_services) = tokio::try_join!(
+) -> Result<TonightResponse, AppError> {
+    let (country_code, friends) = tokio::try_join!(
+        streaming::country(pool, user_id),
+        load_friends(pool, user_id),
+    )?;
+    let friend = match filter.with {
+        Some(name) => Some(
+            friends
+                .iter()
+                .find(|(_, username)| username.eq_ignore_ascii_case(name))
+                .ok_or_else(|| {
+                    AppError::NotFound("You two do not follow each other".to_string())
+                })?,
+        ),
+        None => None,
+    };
+    let (mut taste, mut candidates, has_services) = tokio::try_join!(
         load_taste(pool, user_id),
         load_candidates(pool, user_id, &filter, &country_code),
         sqlx::query_scalar(
@@ -451,8 +578,28 @@ pub async fn load_tonight(
         .bind(user_id)
         .fetch_one(pool),
     )?;
+    if let Some((friend_id, _)) = friend {
+        let (their_taste, theirs, known_to_them) = tokio::try_join!(
+            load_taste(pool, *friend_id),
+            load_candidates(pool, *friend_id, &filter, &country_code),
+            load_known(pool, *friend_id),
+        )?;
+        taste = shared_taste(&taste, &their_taste);
+        candidates = for_both(candidates, &theirs, &known_to_them);
+    }
+    let mut shown = 0;
+    let friends = friends
+        .iter()
+        .filter(|entry| {
+            shown += 1;
+            // The chosen one stays, for the reason given in `choose`.
+            shown <= MAX_FRIENDS || friend == Some(entry)
+        })
+        .map(|(_, username)| username.clone())
+        .collect();
     Ok(TonightResponse {
         has_services,
+        friends,
         ..choose(
             candidates,
             &taste,
@@ -490,6 +637,7 @@ mod tests {
             episode_number: None,
             last_watched_at: None,
             services: None,
+            company: None,
         }
     }
 
@@ -543,6 +691,71 @@ mod tests {
         for round in ids(&response).chunks(3) {
             assert!(round[0] < 10 && (11..20).contains(&round[1]) && round[2] > 20);
         }
+    }
+
+    #[test]
+    fn two_people_are_offered_what_neither_has_to_skip_or_repeat() {
+        let at = |id, season, episode| Candidate {
+            season_number: Some(season),
+            episode_number: Some(episode),
+            ..started(id, 1)
+        };
+        let mine = vec![
+            film(1, comedy()),
+            film(2, comedy()),
+            film(3, comedy()),
+            at(4, 1, 4),
+            at(5, 1, 4),
+            at(6, 1, 4),
+            new_series(7, comedy()),
+        ];
+        // Both have the first film. The second they have seen, the third they
+        // have never heard of. Of the series, one is at the same episode, one
+        // further on, one unknown to them, and the last already begun.
+        let theirs = [film(1, comedy()), at(4, 1, 4), at(5, 2, 1), at(7, 1, 2)];
+        let known = [1, 2, 4, 5, 7].map(Uuid::from_u128).into();
+        let left: Vec<_> = for_both(mine, &theirs, &known)
+            .into_iter()
+            .map(|candidate| {
+                (
+                    candidate.tmdb_id,
+                    candidate.company == Some(Company::OnBoth),
+                )
+            })
+            .collect();
+        assert_eq!(left, [(1, true), (3, false), (4, true)]);
+    }
+
+    #[test]
+    fn what_is_on_both_lists_comes_before_what_is_on_one() {
+        let with = |candidate, company| Candidate {
+            company: Some(company),
+            ..candidate
+        };
+        let mut candidates: Vec<_> = (1..=4)
+            .map(|id| with(film(id, comedy()), Company::OnBoth))
+            .collect();
+        candidates.push(with(new_series(11, comedy()), Company::NewToFriend));
+        candidates.push(with(film(12, comedy()), Company::NewToFriend));
+        // Even when the other could be started right away.
+        candidates[5].services = Some(Json(Vec::new()));
+        let response = choose(candidates, &taste(&[]), None, Language::En, now());
+        let ids = ids(&response);
+        assert!(ids[..4].iter().all(|id| *id < 10), "{ids:?}");
+        assert_eq!(ids[4..], [12, 11]);
+        assert_eq!(response.picks[0].reason, TonightReason::OnBoth);
+        assert_eq!(response.picks[4].reason, TonightReason::NewToFriend);
+    }
+
+    #[test]
+    fn a_long_history_does_not_outvote_a_short_one() {
+        let shared = shared_taste(
+            &taste(&[("35", 400.0), ("18", 200.0)]),
+            &taste(&[("18", 6.0)]),
+        );
+        assert_eq!(shared["18"], 1.5);
+        assert_eq!(shared["35"], 1.0);
+        assert!(shared_taste(&taste(&[]), &taste(&[])).is_empty());
     }
 
     #[test]

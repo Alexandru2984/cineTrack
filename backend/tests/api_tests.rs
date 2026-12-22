@@ -17228,6 +17228,137 @@ async fn import_files(
     panic!("the import did not finish");
 }
 
+#[actix_web::test]
+#[ignore = "requires test DB"]
+async fn tonight_for_two_needs_both_of_them_and_shows_nothing_of_the_other_list() {
+    let pool = setup_pool().await;
+    clean_db(&pool).await;
+    let app = actix_test::init_service(create_app(pool.clone())).await;
+    let (token, _, user_id) =
+        register_user(&app, "togetherme", "togetherme@mailbox.dev", "Pass1234").await;
+    let (friend_token, _, friend_id) = register_user(
+        &app,
+        "togetherfriend",
+        "togetherfriend@mailbox.dev",
+        "Pass1234",
+    )
+    .await;
+    cached_media(
+        &pool,
+        &[
+            (697001, "movie", "On Both Lists"),
+            (697002, "movie", "Only On Mine"),
+            (697003, "movie", "Only On Theirs"),
+            (697004, "movie", "Mine, Seen By Them"),
+        ],
+    )
+    .await;
+    for (user, titles) in [
+        (&user_id, [697001, 697002, 697004]),
+        (&friend_id, [697001, 697003, 697004]),
+    ] {
+        sqlx::query(
+            "INSERT INTO user_media (user_id, media_id, status)
+             SELECT $1::uuid, id,
+                    CASE WHEN tmdb_id = 697004 AND $3 THEN 'completed' ELSE 'plan_to_watch' END
+             FROM media WHERE tmdb_id = ANY($2)",
+        )
+        .bind(user)
+        .bind(titles.as_slice())
+        .bind(user == &friend_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let get = |token: &str, query: &str| {
+        actix_test::TestRequest::get()
+            .uri(&format!("/api/media/tonight{query}"))
+            .insert_header(("Authorization", format!("Bearer {token}")))
+            .peer_addr(peer_addr())
+            .to_request()
+    };
+    let follow = |follower: &str, following: &str, status: &str| {
+        sqlx::query(
+            "INSERT INTO follows (follower_id, following_id, status)
+             VALUES ($1::uuid, $2::uuid, $3)
+             ON CONFLICT (follower_id, following_id) DO UPDATE SET status = EXCLUDED.status",
+        )
+        .bind(follower.to_string())
+        .bind(following.to_string())
+        .bind(status.to_string())
+        .execute(&pool)
+    };
+
+    // Strangers, a follow nobody asked about, a request not answered yet: all
+    // the same answer as for a name that does not exist.
+    for step in 0..3 {
+        match step {
+            1 => drop(follow(&user_id, &friend_id, "accepted").await.unwrap()),
+            2 => drop(follow(&friend_id, &user_id, "pending").await.unwrap()),
+            _ => {}
+        }
+        let response = actix_test::call_service(&app, get(&token, "?with=togetherfriend")).await;
+        assert_eq!(response.status(), 404, "step {step}");
+        let body: Value = actix_test::call_and_read_body_json(&app, get(&token, "")).await;
+        assert_eq!(body["friends"], json!([]), "step {step}");
+    }
+    let response = actix_test::call_service(&app, get(&token, "?with=nobodyatall")).await;
+    assert_eq!(response.status(), 404);
+
+    follow(&friend_id, &user_id, "accepted").await.unwrap();
+    let body: Value = actix_test::call_and_read_body_json(&app, get(&token, "")).await;
+    assert_eq!(body["friends"], json!(["togetherfriend"]));
+    assert_eq!(
+        body["picks"].as_array().unwrap().len(),
+        3,
+        "still only mine"
+    );
+
+    let picks = |body: &Value| {
+        body["picks"]
+            .as_array()
+            .unwrap_or_else(|| panic!("body was {body}"))
+            .iter()
+            .map(|pick| {
+                (
+                    pick["tmdb_id"].as_i64().unwrap(),
+                    pick["reason"]["kind"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let body: Value =
+        actix_test::call_and_read_body_json(&app, get(&token, "?with=TogetherFriend")).await;
+    assert_eq!(
+        picks(&body),
+        [
+            (697001, "on_both".to_string()),
+            (697002, "new_to_friend".to_string())
+        ]
+    );
+    let body: Value =
+        actix_test::call_and_read_body_json(&app, get(&friend_token, "?with=togetherme")).await;
+    assert_eq!(
+        picks(&body),
+        [
+            (697001, "on_both".to_string()),
+            (697003, "new_to_friend".to_string())
+        ]
+    );
+
+    // A block ends it from either side.
+    sqlx::query("INSERT INTO user_blocks (blocker_id, blocked_id) VALUES ($1::uuid, $2::uuid)")
+        .bind(&friend_id)
+        .bind(&user_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (token, name) in [(&token, "togetherfriend"), (&friend_token, "togetherme")] {
+        let response = actix_test::call_service(&app, get(token, &format!("?with={name}"))).await;
+        assert_eq!(response.status(), 404);
+    }
+}
+
 /// Titles TMDB does not have to be asked about again.
 async fn cached_media(pool: &PgPool, titles: &[(i32, &str, &str)]) {
     for (tmdb_id, media_type, title) in titles {

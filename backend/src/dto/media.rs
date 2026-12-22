@@ -99,6 +99,9 @@ pub struct TonightQuery {
     pub genre: Option<String>,
     #[validate(custom(function = "validate_language"))]
     pub language: Option<String>,
+    /// The username of a friend, to look for something for both.
+    #[validate(length(min = 1, max = 50))]
+    pub with: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -109,6 +112,8 @@ pub struct TonightResponse {
     pub genres: Vec<TonightGenre>,
     /// Whether the member said which services they have.
     pub has_services: bool,
+    /// Whom `with` can name: those the member follows and is followed by.
+    pub friends: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -141,9 +146,15 @@ pub struct TonightNextEpisode {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TonightReason {
     NextEpisode,
-    Taste { genres: Vec<String> },
+    Taste {
+        genres: Vec<String>,
+    },
     WellRated,
     OnList,
+    /// On the friend's list too, and as far along if it is a series.
+    OnBoth,
+    /// On the member's list, and not in the friend's library.
+    NewToFriend,
 }
 
 #[derive(Debug, Serialize)]
