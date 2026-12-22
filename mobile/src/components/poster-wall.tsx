@@ -47,6 +47,7 @@ function PosterTile({
     >
       <View style={[styles.frame, { borderColor: mark ? theme.primary : 'transparent' }]}>
         <Image
+          accessible={false}
           source={{ uri: imageUrl(title.poster_path, 'w185') ?? undefined }}
           style={[styles.poster, { backgroundColor: theme.surface, opacity: mark ? 0.5 : 1 }]}
         />
