@@ -16707,6 +16707,206 @@ async fn dismissing_a_recommendation_hides_it_and_cools_its_genre() {
     assert_eq!(actix_test::call_service(&app, req).await.status(), 404);
 }
 
+/// "What do I watch tonight?" suggests what the member could put on now, out of
+/// their own list, and nothing else.
+#[actix_web::test]
+#[ignore = "requires test DB"]
+async fn tonight_suggests_what_can_be_watched_from_the_members_own_list() {
+    let pool = setup_pool().await;
+    clean_db(&pool).await;
+    let app = actix_test::init_service(create_app(pool.clone())).await;
+    let (token, _, user_id) =
+        register_user(&app, "tonightuser", "tonight@mailbox.dev", "Pass1234").await;
+    let (other_token, _, _) =
+        register_user(&app, "tonightother", "tonightother@mailbox.dev", "Pass1234").await;
+
+    sqlx::query(
+        r#"INSERT INTO media
+            (tmdb_id, media_type, title, genres, release_date, runtime_minutes,
+             tmdb_vote_average, original_language, metadata_level)
+        SELECT tmdb_id, media_type, title, genres::jsonb, CURRENT_DATE + days, runtime, vote,
+               language, 'detail'
+        FROM (VALUES
+            (690001, 'movie', 'Planned Comedy', '[{"id": 35, "name": "Comedy"}]', -400, 95, 6.9, 'en'),
+            (690002, 'movie', 'Not Out Yet', '[{"id": 35, "name": "Comedy"}]', 30, 95, NULL, 'en'),
+            (690003, 'tv', 'New Anime', '[{"id": 16, "name": "Animation"}]', -400, NULL, 8.1, 'ja'),
+            (690004, 'tv', 'Started Series', '[{"id": 18, "name": "Drama"}]', -400, 60, 7.0, 'en'),
+            (690005, 'tv', 'Series With A Gap', '[{"id": 18, "name": "Drama"}]', -400, 60, 7.0, 'en'),
+            (690006, 'movie', 'Finished Comedy', '[{"id": 35, "name": "Comedy"}]', -400, 95, 7.0, 'en'),
+            (690007, 'movie', 'Dropped Film', '[{"id": 35, "name": "Comedy"}]', -400, 95, 7.0, 'en'),
+            (690008, 'movie', 'Not On The List', '[{"id": 35, "name": "Comedy"}]', -400, 95, 9.0, 'en')
+        ) AS fixture (tmdb_id, media_type, title, genres, days, runtime, vote, language)"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"INSERT INTO media_title_aliases (media_id, title, kind, language_code, region_code)
+        SELECT id, 'Comedie pusă deoparte', 'translation', 'ro', 'RO'
+        FROM media WHERE tmdb_id = 690001"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    // The series with a gap holds one of the three episodes its season has.
+    sqlx::query(
+        r#"INSERT INTO seasons (media_id, season_number, episode_count)
+        SELECT id, 1, CASE tmdb_id WHEN 690004 THEN 2 ELSE 3 END
+        FROM media WHERE tmdb_id IN (690003, 690004, 690005)"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"INSERT INTO episodes (season_id, episode_number, name, air_date, runtime_minutes)
+        SELECT seasons.id, number, 'Episode ' || number, CURRENT_DATE - 300, 20 + number
+        FROM seasons
+        CROSS JOIN generate_series(1, 2) number"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"INSERT INTO user_media (user_id, media_id, status, is_favorite)
+        SELECT $1::uuid, id,
+               CASE tmdb_id
+                   WHEN 690004 THEN 'watching'
+                   WHEN 690005 THEN 'watching'
+                   WHEN 690006 THEN 'completed'
+                   WHEN 690007 THEN 'dropped'
+                   ELSE 'plan_to_watch'
+               END,
+               tmdb_id = 690006
+        FROM media WHERE tmdb_id BETWEEN 690001 AND 690007"#,
+    )
+    .bind(&user_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"INSERT INTO watch_history (user_id, media_id, episode_id, watched_at)
+        SELECT $1::uuid, media.id, episodes.id, NOW() - INTERVAL '3 days'
+        FROM media
+        JOIN seasons ON seasons.media_id = media.id
+        JOIN episodes ON episodes.season_id = seasons.id
+        WHERE media.tmdb_id IN (690004, 690005) AND episodes.episode_number = 1"#,
+    )
+    .bind(&user_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let get = |token: &str, query: &str| {
+        actix_test::TestRequest::get()
+            .uri(&format!("/api/media/tonight{query}"))
+            .insert_header(("Authorization", format!("Bearer {token}")))
+            .peer_addr(peer_addr())
+            .to_request()
+    };
+    let dismiss = |request: actix_test::TestRequest| {
+        request
+            .uri("/api/media/discovery/dismiss/movie/690001")
+            .insert_header(("Authorization", format!("Bearer {token}")))
+            .peer_addr(peer_addr())
+            .to_request()
+    };
+    let ids = |body: &Value| {
+        body["picks"]
+            .as_array()
+            .unwrap_or_else(|| panic!("body was {body}"))
+            .iter()
+            .map(|pick| pick["tmdb_id"].as_i64().unwrap())
+            .collect::<Vec<_>>()
+    };
+
+    // A film, a series to start, a series to go on with.
+    let body: Value =
+        actix_test::call_and_read_body_json(&app, get(&token, "?language=ro-RO")).await;
+    assert_eq!(ids(&body), [690001, 690003, 690004], "body was {body}");
+    let [film, anime, started] = [0, 1, 2].map(|index| &body["picks"][index]);
+    assert_eq!(film["title"], "Comedie pusă deoparte");
+    assert_eq!(film["runtime_minutes"], 95);
+    assert_eq!(film["next_episode"], Value::Null);
+    assert_eq!(
+        film["reason"],
+        json!({"kind": "taste", "genres": ["Comedie"]})
+    );
+    // An episode's length, not one for the whole series.
+    assert_eq!(anime["runtime_minutes"], 21);
+    assert_eq!(anime["reason"], json!({"kind": "well_rated"}));
+    assert_eq!(started["runtime_minutes"], 22);
+    assert_eq!(started["next_episode"]["season_number"], 1);
+    assert_eq!(started["next_episode"]["episode_number"], 2);
+    assert_eq!(started["reason"], json!({"kind": "next_episode"}));
+    assert_eq!(
+        body["genres"],
+        json!([
+            {"key": "anime", "name": "Anime", "count": 1},
+            {"key": "35", "name": "Comedie", "count": 1},
+            {"key": "18", "name": "Dramă", "count": 1},
+        ])
+    );
+
+    for (query, expected) in [
+        ("?media_type=movie", vec![690001]),
+        ("?media_type=tv", vec![690003, 690004]),
+        ("?genre=anime", vec![690003]),
+        ("?genre=35&media_type=tv", vec![]),
+    ] {
+        let body: Value = actix_test::call_and_read_body_json(&app, get(&token, query)).await;
+        assert_eq!(ids(&body), expected, "{query}");
+    }
+    for query in ["?media_type=book", "?genre=comedy", "?language=romanian"] {
+        let response = actix_test::call_service(&app, get(&token, query)).await;
+        assert_eq!(response.status(), 400, "{query}");
+    }
+
+    // Nobody else's list, and nobody's without signing in.
+    let body: Value = actix_test::call_and_read_body_json(&app, get(&other_token, "")).await;
+    assert_eq!(ids(&body), [] as [i64; 0]);
+    let request = actix_test::TestRequest::get()
+        .uri("/api/media/tonight")
+        .peer_addr(peer_addr())
+        .to_request();
+    assert_eq!(actix_test::call_service(&app, request).await.status(), 401);
+
+    // Turned down before it was put on the list, so chosen after all.
+    sqlx::query(
+        r#"INSERT INTO discovery_dismissals (user_id, media_id, created_at)
+        SELECT $1::uuid, id, NOW() - INTERVAL '1 year' FROM media WHERE tmdb_id = 690001"#,
+    )
+    .bind(&user_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let body: Value = actix_test::call_and_read_body_json(&app, get(&token, "")).await;
+    assert!(ids(&body).contains(&690001));
+
+    // Turned down since: gone from here, still on the list, and it can be
+    // taken back.
+    let response = actix_test::call_service(&app, dismiss(actix_test::TestRequest::post())).await;
+    assert_eq!(response.status(), 204);
+    let body: Value = actix_test::call_and_read_body_json(&app, get(&token, "")).await;
+    assert_eq!(ids(&body), [690003, 690004]);
+    let status: String = sqlx::query_scalar(
+        r#"SELECT user_media.status FROM user_media
+        JOIN media ON media.id = user_media.media_id
+        WHERE user_media.user_id = $1::uuid AND media.tmdb_id = 690001"#,
+    )
+    .bind(&user_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(status, "plan_to_watch");
+
+    for _ in 0..2 {
+        let request = dismiss(actix_test::TestRequest::delete());
+        assert_eq!(actix_test::call_service(&app, request).await.status(), 204);
+    }
+    let body: Value = actix_test::call_and_read_body_json(&app, get(&token, "")).await;
+    assert!(ids(&body).contains(&690001));
+}
+
 #[actix_web::test]
 #[ignore = "requires test DB"]
 async fn test_season_backfill_selects_only_gaps_in_started_shows() {

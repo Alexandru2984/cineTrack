@@ -138,7 +138,7 @@ fn validate_tracking_sort(sort: &str) -> Result<(), ValidationError> {
 
 /// A TMDB genre id, or `anime`: Animation made in Japanese, which TMDB has no
 /// genre for.
-fn validate_genre_filter(genre: &str) -> Result<(), ValidationError> {
+pub(crate) fn validate_genre_filter(genre: &str) -> Result<(), ValidationError> {
     if genre == "anime" || genre.parse::<i32>().is_ok_and(|id| id > 0) {
         Ok(())
     } else {

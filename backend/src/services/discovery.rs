@@ -766,7 +766,8 @@ async fn load_because_you_watched(
 ///
 /// Idempotent: dismissing twice is the same as dismissing once, which matters
 /// because the interface fires this from a card that may still be on screen
-/// when the list refreshes.
+/// when the list refreshes. The later date is kept, because `tonight` counts a
+/// dismissal only when it came after the title was put on the list.
 ///
 /// Takes the catalogue id rather than a TMDB id so a dismissal cannot outlive
 /// the row it refers to — the foreign key removes it when the title goes.
@@ -781,7 +782,7 @@ pub async fn dismiss_recommendation(
         SELECT $1, media.id
         FROM media
         WHERE media.tmdb_id = $2 AND media.media_type = $3
-        ON CONFLICT (user_id, media_id) DO NOTHING"#,
+        ON CONFLICT (user_id, media_id) DO UPDATE SET created_at = NOW()"#,
     )
     .bind(user_id)
     .bind(tmdb_id)
@@ -789,22 +790,35 @@ pub async fn dismiss_recommendation(
     .execute(pool)
     .await?;
 
-    // Nothing inserted and nothing conflicting means the title is not in the
-    // catalogue. Answering 404 rather than 204 keeps a typo from looking like
-    // it worked.
+    // Nothing written means the title is not in the catalogue. Answering 404
+    // rather than 204 keeps a typo from looking like it worked.
     if affected.rows_affected() == 0 {
-        let known = sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS (SELECT 1 FROM media WHERE tmdb_id = $1 AND media_type = $2)",
-        )
-        .bind(tmdb_id)
-        .bind(media_type)
-        .fetch_one(pool)
-        .await?;
-        if !known {
-            return Err(AppError::NotFound("Title not found".to_string()));
-        }
+        return Err(AppError::NotFound("Title not found".to_string()));
     }
 
+    Ok(())
+}
+
+/// Idempotent too: there is nothing wrong with taking back what was not said.
+pub async fn restore_recommendation(
+    pool: &PgPool,
+    user_id: Uuid,
+    tmdb_id: i32,
+    media_type: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        r#"DELETE FROM discovery_dismissals
+        USING media
+        WHERE discovery_dismissals.user_id = $1
+          AND discovery_dismissals.media_id = media.id
+          AND media.tmdb_id = $2
+          AND media.media_type = $3"#,
+    )
+    .bind(user_id)
+    .bind(tmdb_id)
+    .bind(media_type)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 

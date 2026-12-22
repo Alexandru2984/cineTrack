@@ -159,6 +159,14 @@ pub enum Language {
 }
 
 impl Language {
+    /// Romanian for any Romanian tag, English for everything else.
+    pub(crate) fn from_tag(tag: Option<&str>) -> Self {
+        match tag {
+            Some(tag) if tag.to_ascii_lowercase().starts_with("ro") => Language::Ro,
+            _ => Language::En,
+        }
+    }
+
     pub(crate) fn code(self) -> &'static str {
         match self {
             Language::Ro => "ro",

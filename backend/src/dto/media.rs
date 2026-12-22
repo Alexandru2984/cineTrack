@@ -1,5 +1,9 @@
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 use validator::Validate;
+
+use crate::dto::tracking::validate_genre_filter;
 
 fn validate_media_type(media_type: &str) -> Result<(), validator::ValidationError> {
     if matches!(media_type, "movie" | "tv") {
@@ -85,6 +89,65 @@ pub struct DiscoveryResponse {
     /// the upstream call is unavailable (this section is best-effort and never
     /// fails the rest of discovery).
     pub because_you_watched: Option<BecauseYouWatched>,
+}
+
+#[derive(Debug, Deserialize, Validate)]
+pub struct TonightQuery {
+    #[validate(custom(function = "validate_media_type"))]
+    pub media_type: Option<String>,
+    #[validate(custom(function = "validate_genre_filter"))]
+    pub genre: Option<String>,
+    #[validate(custom(function = "validate_language"))]
+    pub language: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TonightResponse {
+    /// Best first, a round of three at a time.
+    pub picks: Vec<TonightPick>,
+    /// What the list can be narrowed to, whatever it is narrowed to now.
+    pub genres: Vec<TonightGenre>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TonightPick {
+    pub media_id: Uuid,
+    pub tmdb_id: i32,
+    pub media_type: String,
+    pub title: String,
+    pub poster_path: Option<String>,
+    pub release_date: Option<NaiveDate>,
+    /// The film, or the one episode there is to watch.
+    pub runtime_minutes: Option<i32>,
+    pub vote_average: Option<f64>,
+    pub added_at: DateTime<Utc>,
+    pub next_episode: Option<TonightNextEpisode>,
+    pub reason: TonightReason,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TonightNextEpisode {
+    pub season_number: i32,
+    pub episode_number: i32,
+    pub last_watched_at: DateTime<Utc>,
+}
+
+/// Why a title was suggested, for the client to put into words.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TonightReason {
+    NextEpisode,
+    Taste { genres: Vec<String> },
+    WellRated,
+    OnList,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TonightGenre {
+    /// `anime` or a TMDB genre id: what the `genre` filter takes.
+    pub key: String,
+    pub name: String,
+    pub count: i64,
 }
 
 /// One "Because you watched <seed_title>" row: TMDB recommendations for a seed

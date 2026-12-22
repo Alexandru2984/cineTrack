@@ -11,6 +11,7 @@ use crate::routes::cards;
 use crate::services::catalog;
 use crate::services::discovery as discovery_service;
 use crate::services::tmdb::TmdbService;
+use crate::services::tonight::{load_tonight, TonightFilter};
 
 pub fn configure(cfg: &mut web::ServiceConfig) {
     cfg.service(
@@ -21,6 +22,11 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
                 "/discovery/dismiss/{media_type}/{tmdb_id}",
                 web::post().to(dismiss_recommendation),
             )
+            .route(
+                "/discovery/dismiss/{media_type}/{tmdb_id}",
+                web::delete().to(restore_recommendation),
+            )
+            .route("/tonight", web::get().to(tonight))
             .route("/episodes/{episode_id}", web::get().to(get_episode_detail))
             .route(
                 "/episodes/{episode_id}/card.png",
@@ -155,6 +161,41 @@ async fn dismiss_recommendation(
     discovery_service::dismiss_recommendation(pool.get_ref(), user_id, tmdb_id, &media_type)
         .await?;
     Ok(HttpResponse::NoContent().finish())
+}
+
+/// Takes a "not interested" back.
+async fn restore_recommendation(
+    pool: web::Data<PgPool>,
+    req: HttpRequest,
+    path: web::Path<(String, String)>,
+) -> Result<HttpResponse, AppError> {
+    let user_id = require_auth(&req).await?;
+    let (media_type, tmdb_id) = path.into_inner();
+    let tmdb_id = parse_tmdb_id(&tmdb_id)?;
+    discovery_service::restore_recommendation(pool.get_ref(), user_id, tmdb_id, &media_type)
+        .await?;
+    Ok(HttpResponse::NoContent().finish())
+}
+
+async fn tonight(
+    pool: web::Data<PgPool>,
+    req: HttpRequest,
+    query: web::Query<TonightQuery>,
+) -> Result<HttpResponse, AppError> {
+    let user_id = require_auth(&req).await?;
+    query.validate()?;
+    let response = load_tonight(
+        pool.get_ref(),
+        user_id,
+        TonightFilter {
+            media_type: query.media_type.as_deref(),
+            genre: query.genre.as_deref(),
+            language: query.language.as_deref(),
+        },
+    )
+    .await?;
+    crate::metrics::record_product_action(crate::metrics::ProductAction::TonightViewed);
+    Ok(HttpResponse::Ok().json(response))
 }
 
 fn parse_tmdb_id(value: &str) -> Result<i32, AppError> {
