@@ -1,5 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
+import { useLocaleStore } from '@/store/locale';
 import type {
   CommunityRating,
   DiscoveryResponse,
@@ -9,6 +10,7 @@ import type {
   Media,
   Season,
   TmdbSearchResponse,
+  TonightResponse,
   WatchProviders,
 } from '@/types';
 
@@ -39,9 +41,10 @@ export function useSearch(query: string, type?: string, page = 1) {
 export function useDismissRecommendation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (item: { tmdb_id: number; media_type: string }) => {
+    mutationFn: async (item: { tmdb_id: number; media_type: string; restore?: boolean }) => {
       const type = item.media_type === 'tv' ? 'tv' : 'movie';
-      await api.post(`/media/discovery/dismiss/${type}/${item.tmdb_id}`);
+      const url = `/media/discovery/dismiss/${type}/${item.tmdb_id}`;
+      await (item.restore ? api.delete(url) : api.post(url));
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['discovery'] });
@@ -57,6 +60,24 @@ export function useDiscovery() {
       const res = await api.get('/media/discovery', { params: { language } });
       return res.data;
     },
+    staleTime: 10 * 60 * 1000,
+  });
+}
+
+/** Under `discovery`, because everything that changes a member's library or
+ *  history already invalidates that key, and this answers from both. */
+export function useTonight(mediaType?: 'movie' | 'tv', genre?: string) {
+  // The interface's language, not the browser's: the genres named in the reasons
+  // sit inside its sentences.
+  const language = useLocaleStore((state) => state.locale) === 'ro' ? 'ro-RO' : 'en-US';
+  return useQuery<TonightResponse>({
+    queryKey: ['discovery', 'tonight', language, mediaType, genre],
+    queryFn: async () => {
+      const params = { language, media_type: mediaType, genre };
+      const res = await api.get('/media/tonight', { params });
+      return res.data;
+    },
+    placeholderData: keepPreviousData,
     staleTime: 10 * 60 * 1000,
   });
 }

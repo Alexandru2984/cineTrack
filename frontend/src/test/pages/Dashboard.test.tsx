@@ -1,11 +1,13 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Dashboard from '@/pages/Dashboard';
 
 const mocks = vi.hoisted(() => ({
   useDiscovery: vi.fn(),
   refetchDiscovery: vi.fn(),
+  stats: undefined as Record<string, number> | undefined,
 }));
 
 vi.mock('@/hooks/useMedia', () => ({
@@ -14,7 +16,7 @@ vi.mock('@/hooks/useMedia', () => ({
 }));
 
 vi.mock('@/hooks/useStats', () => ({
-  useMyStats: () => ({ data: undefined }),
+  useMyStats: () => ({ data: mocks.stats }),
   useHeatmap: () => ({ data: [] }),
 }));
 
@@ -41,6 +43,10 @@ vi.mock('@/components/ActivityList', () => ({
   ActivityList: () => <div>Activity fixture</div>,
 }));
 
+vi.mock('@/components/Tonight', () => ({
+  Tonight: () => <div>Tonight fixture</div>,
+}));
+
 vi.mock('@/components/UpNextEpisodes', () => ({
   UpNextEpisodes: () => <div>Up Next fixture</div>,
 }));
@@ -52,6 +58,7 @@ vi.mock('react-calendar-heatmap', () => ({
 describe('Dashboard discovery', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.stats = undefined;
     mocks.useDiscovery.mockReturnValue({
       data: {
         recommendations: [
@@ -67,6 +74,17 @@ describe('Dashboard discovery', () => {
       isFetching: false,
       refetch: mocks.refetchDiscovery,
     });
+  });
+
+  it('offers something for tonight only to somebody with a list', () => {
+    const stats = { total_movies: 0, total_shows: 0, total_episodes: 0, total_hours: 0 };
+    mocks.stats = { ...stats, current_streak: 0 };
+    const { rerender } = render(<MemoryRouter><Dashboard /></MemoryRouter>);
+    expect(screen.queryByText('Tonight fixture')).not.toBeInTheDocument();
+
+    mocks.stats = { ...mocks.stats, total_movies: 1 };
+    rerender(<MemoryRouter><Dashboard /></MemoryRouter>);
+    expect(screen.getByText('Tonight fixture')).toBeVisible();
   });
 
   it('renders personalized and popular local shelves', () => {

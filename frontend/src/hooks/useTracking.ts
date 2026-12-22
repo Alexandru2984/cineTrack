@@ -208,7 +208,11 @@ export function useUpdateTracking() {
       const res = await api.patch(`/tracking/${id}`, data);
       return res.data;
     },
-    onSuccess: () => invalidateTrackingState(qc),
+    onSuccess: (_, { rating }) => {
+      invalidateTrackingState(qc);
+      // The members' average is on the same page as the stars that moved it.
+      if (rating !== undefined) void qc.invalidateQueries({ queryKey: ['community-rating'] });
+    },
   });
 }
 

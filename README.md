@@ -24,6 +24,7 @@ production/EAS procedure is documented in
 - **Activity Heatmap** — GitHub-style contribution calendar for your viewing history
 - **Detailed Stats** — Total watch time, streak tracking, genre distribution, monthly activity charts
 - **Yearly Recap** — The year as a full-screen story: hours, most-watched titles, genres, longest binge, viewing habits, languages, and streaks. It can be shared as a story-sized picture or as an opt-in public link with its own preview card. Days filled in with old history are left out
+- **What Do I Watch Tonight** — Three suggestions from your own list, with the reason for each and where to watch it, narrowed by time and genre
 - **Share Pictures** — Send a film, series or episode as a story-sized picture with your status and rating on it, from its own page
 - **Where to Watch** — Region-aware streaming/rent/buy availability on each title (TMDB Watch Providers, powered by JustWatch, cached in PostgreSQL)
 - **TMDB Integration** — Search a daily local catalog and refresh focused metadata/release schedules through bounded background jobs
@@ -366,7 +367,7 @@ All endpoints except auth (register/login/refresh) require a valid JWT access to
 | Area | Endpoints |
 |------|-----------|
 | **Auth** | Web and native Register/Login/Logout/Refresh, Me, sessions, password reset, email verification (verify/resend), TOTP two-factor (setup/enable/disable) |
-| **Media** | Local catalog search, localized details, Seasons/Episodes, personalized discovery, region-aware watch providers |
+| **Media** | Local catalog search, localized details, Seasons/Episodes, personalized discovery, suggestions for tonight from your own list (`GET /media/tonight`), region-aware watch providers |
 | **Calendar** | Sequential Up Next episodes, full unwatched backlog, upcoming episodes/movies, regional preferences, episode plan/watched actions |
 | **Tracking** | CRUD for user's movie/show list with status, rating, review |
 | **History** | Log watched episodes/movies, show season progress, mark a season watched, or backfill through an episode |

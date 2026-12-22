@@ -4,6 +4,7 @@ import { useActivityFeed } from '@/hooks/useSocial';
 import { useAuthStore } from '@/store/auth';
 import { MediaCard } from '@/components/MediaCard';
 import { ActivityList } from '@/components/ActivityList';
+import { Tonight } from '@/components/Tonight';
 import { UpNextEpisodes } from '@/components/UpNextEpisodes';
 import { RecapBanner } from '@/components/recap/RecapBanner';
 import { useT } from '@/hooks/useT';
@@ -81,6 +82,8 @@ export default function Dashboard() {
           {hasNothingTracked ? t('dashboard.overviewFirst') : t('dashboard.overview')}
         </p>
       </div>
+
+      {stats && !hasNothingTracked && <Tonight />}
 
       {/* Kept even on a first visit. "You're caught up" is thin comfort with an
           empty library, but hiding it needed the stats summary to refresh in
