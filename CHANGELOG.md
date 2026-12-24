@@ -110,7 +110,8 @@ and release versions follow semantic versioning.
 - The web menu fits windows between 768 and 1280 px wide. In Romanian its last
   buttons were past the edge; the words now give way to the icons.
 - The count of new episodes and the buttons on posters are readable against
-  their background (WCAG AA contrast).
+  their background (WCAG AA contrast). On a phone, the Calendar tab
+  is named by the text it shows.
 - The Android build no longer fails when Maven Central misses one request.
   expo-updates brings a library that asks for another by a range of versions,
   which was looked up in every build; it is now pinned to the only version in
