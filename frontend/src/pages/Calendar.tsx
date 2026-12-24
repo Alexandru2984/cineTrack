@@ -229,7 +229,7 @@ export default function CalendarPage() {
           >
             {t('calendar.newEpisodes')}
             {(summary.data?.new_count ?? 0) > 0 && (
-              <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-cyan-600 px-1 text-[11px] font-semibold text-white">
+              <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-cyan-700 px-1 text-[11px] font-semibold text-white">
                 {summary.data!.new_count > 99 ? '99+' : summary.data!.new_count}
               </span>
             )}

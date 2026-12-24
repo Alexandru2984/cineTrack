@@ -8,6 +8,11 @@ and release versions follow semantic versioning.
 
 ### Added
 
+- A "What's new" page on the web, public and in both languages: what was added
+  and what was fixed, newest first, each feature with a button that leads to it.
+  A card on the home page announces it once and a sign in the menu stays until
+  the page is opened. Accounts made after a release are not told about it, and a
+  release of fixes alone announces nothing.
 - Streaming services: pick the ones you have in Settings, and "What do I watch
   tonight" puts first what you can start right away. When a title on your list
   arrives on one of them you get a notification, under the bell and, with
@@ -102,6 +107,10 @@ and release versions follow semantic versioning.
 
 ### Fixed
 
+- The web menu fits windows between 768 and 1280 px wide. In Romanian its last
+  buttons were past the edge; the words now give way to the icons.
+- The count of new episodes and the buttons on posters are readable against
+  their background (WCAG AA contrast).
 - The Android build no longer fails when Maven Central misses one request.
   expo-updates brings a library that asks for another by a range of versions,
   which was looked up in every build; it is now pinned to the only version in

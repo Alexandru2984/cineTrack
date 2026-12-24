@@ -85,7 +85,7 @@ export function MediaCard({
                   title,
                   status: t('status.completed'),
                 })}
-                className="flex min-h-8 touch-manipulation items-center gap-1 rounded-full bg-green-600 px-2 py-1 text-xs text-white hover:opacity-90 disabled:opacity-50"
+                className="flex min-h-8 touch-manipulation items-center gap-1 rounded-full bg-green-700 px-2 py-1 text-xs text-white hover:opacity-90 disabled:opacity-50"
                 title={t('status.completed')}
               >
                 <Plus className="h-3 w-3" aria-hidden="true" /> {t('mediaCard.done')}
@@ -107,7 +107,7 @@ export function MediaCard({
           </div>
         )}
         {savedStatus && (
-          <div className="absolute bottom-0 left-0 right-0 bg-green-600/90 p-2 text-center text-xs text-white font-medium">
+          <div className="absolute bottom-0 left-0 right-0 bg-green-700/90 p-2 text-center text-xs text-white font-medium">
             {t('mediaCard.addedAs', { status: t(`status.${savedStatus}`) })}
           </div>
         )}

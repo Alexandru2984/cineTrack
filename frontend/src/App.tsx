@@ -36,6 +36,7 @@ const MessagesPage = lazy(() => import('@/pages/Messages'));
 const ListsPage = lazy(() => import('@/pages/Lists'));
 const ListDetailPage = lazy(() => import('@/pages/ListDetail'));
 const AboutPage = lazy(() => import('@/pages/About'));
+const WhatsNewPage = lazy(() => import('@/pages/WhatsNew'));
 const LandingPage = lazy(() => import('@/pages/Landing'));
 const PrivacyPage = lazy(() => import('@/pages/Privacy'));
 const AccountDeletionPage = lazy(() => import('@/pages/AccountDeletion'));
@@ -159,6 +160,8 @@ export default function App() {
                   may not be the browser holding the session. */}
               <Route path="/confirm-email-change" element={<ConfirmEmailChangePage />} />
               <Route path="/about" element={<AboutPage />} />
+              <Route path="/whats-new" element={<WhatsNewPage />} />
+              <Route path="/noutati" element={<Navigate to="/whats-new" replace />} />
               <Route path="/privacy" element={<PrivacyPage />} />
               <Route path="/account-deletion" element={<AccountDeletionPage />} />
               <Route path="/terms" element={<TermsPage />} />

@@ -2,7 +2,9 @@ import { useDiscovery, useDismissRecommendation } from '@/hooks/useMedia';
 import { useMyStats, useHeatmap } from '@/hooks/useStats';
 import { useActivityFeed } from '@/hooks/useSocial';
 import { useAuthStore } from '@/store/auth';
+import { useNews } from '@/store/news';
 import { MediaCard } from '@/components/MediaCard';
+import { NewsCard } from '@/components/NewsCard';
 import { ActivityList } from '@/components/ActivityList';
 import { PosterWall } from '@/components/PosterWall';
 import { Tonight } from '@/components/Tonight';
@@ -23,6 +25,7 @@ const SMALL_LIBRARY = 10;
 export default function Dashboard() {
   const t = useT();
   const user = useAuthStore((s) => s.user);
+  const news = useNews();
   const {
     data: discovery,
     isLoading: discoveryLoading,
@@ -102,7 +105,8 @@ export default function Dashboard() {
           returned in the middle of marking an episode watched. */}
       <UpNextEpisodes />
 
-      {stats && !hasNothingTracked && <RecapBanner />}
+      {/* One announcement at a time. The news page has the recap on it. */}
+      {stats && !hasNothingTracked && (news.card ? <NewsCard /> : <RecapBanner />)}
 
       {/* Stats cards */}
       {stats && !hasNothingTracked && (
