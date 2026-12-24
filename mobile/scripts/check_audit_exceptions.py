@@ -58,26 +58,10 @@ AuditUnavailable = npm_audit.AuditUnavailable
 # and removed on 2026-11-22 because GitHub had withdrawn the advisory itself.
 # glob's GHSA-c6wh-w8c3-cv3g was accepted from 2026-12-04 for Jest 29's glob 7,
 # which never had the flaw, until the advisory itself was narrowed to the
-# versions that do on 2026-12-21.
+# versions that do on 2026-12-21. plist's GHSA-rwwr-mcmf-whxp was accepted from
+# 2026-12-21 for plist 3.1.1, which has no binary parser, and left on 2026-12-25
+# after the advisory was narrowed to the versions that have one.
 ACCEPTED: dict[tuple[str, str], tuple[str, str]] = {
-    # plist GHSA-rwwr-mcmf-whxp (high, 2026-12-21): a small binary property list
-    # whose objects refer to each other exhausts memory in `parseBinary`. That
-    # parser arrived in a later major. plist 3.1.1, the copy here, is
-    # `lib/build.js` and `lib/parse.js`: XML only, with no `parseBinary` to call.
-    # The range says `< 5.0.1` all the same.
-    #
-    # It is reached through @expo/config-plugins > xcode > simple-plist, which
-    # generates the iOS project from this repository's own files on a build
-    # machine. simple-plist requires it as CommonJS with a default export, and
-    # 5.x is ES modules without one, so an override would break that path.
-    # Nothing of it ships in the app.
-    #
-    # Invalidated by: any change to the plist version. Remove it once
-    # simple-plist or xcode moves to a fixed one.
-    ("plist", "GHSA-rwwr-mcmf-whxp"): (
-        "3.1.1",
-        "plist 3.1.1 parses XML only and has none of the binary parser the advisory is about",
-    ),
     # css-what GHSA-2xp8-p559-r942, GHSA-4x64-245j-54h4 and GHSA-9j36-46c5-8qff
     # (moderate, 2026-12-10): deeply nested selectors overflow the stack when
     # parsed or serialized, and structural delimiters in a selector are
@@ -109,9 +93,10 @@ ACCEPTED: dict[tuple[str, str], tuple[str, str]] = {
     ),
     # domutils GHSA-42h4-gpjh-8xhf (high), GHSA-qx47-vpjg-465w,
     # GHSA-f3vc-4w2g-4762, GHSA-5pwf-qwq7-cwxj and GHSA-pvqx-4ghw-x6gp
-    # (moderate, 2026-12-22): a deeply nested or very wide document costs
-    # quadratic time or overflows the stack. All five need a document from an
-    # untrusted source.
+    # (moderate, 2026-12-22), and GHSA-67qx-9g9r-35qr (high, 2026-12-25): a
+    # deeply nested or very wide document costs quadratic time or overflows the
+    # stack, and nested items in a feed multiply what getFeed() returns. All six
+    # need a document from an untrusted source.
     #
     # domutils 3.2.2 has the same single way in as css-what above: css-select 5,
     # required only by `react-native-svg/css`. A production Android bundle
@@ -141,6 +126,10 @@ ACCEPTED: dict[tuple[str, str], tuple[str, str]] = {
     ("domutils", "GHSA-pvqx-4ghw-x6gp"): (
         "3.2.2",
         "domutils is reached only through react-native-svg/css, which the app never imports, so no nodes are compared",
+    ),
+    ("domutils", "GHSA-67qx-9g9r-35qr"): (
+        "3.2.2",
+        "domutils is reached only through react-native-svg/css, which the app never imports, so no feed is read",
     ),
 }
 
