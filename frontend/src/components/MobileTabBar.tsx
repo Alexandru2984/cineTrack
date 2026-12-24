@@ -81,7 +81,6 @@ export function MobileTabBar() {
             <Link
               key={tab.href}
               to={tab.href}
-              aria-label={calendarLabel}
               aria-current={active ? 'page' : undefined}
               className={`relative flex min-w-0 flex-col items-center justify-center gap-1 px-1 transition-colors ${
                 active
@@ -100,7 +99,12 @@ export function MobileTabBar() {
                   </span>
                 )}
               </span>
-              <span className="max-w-full truncate text-[10px] font-medium">{tab.label}</span>
+              {/* Named by its content, not by an aria-label: that has to contain
+                  the text on screen, and "99+" is in no sentence. */}
+              <span className="max-w-full truncate text-[10px] font-medium" aria-hidden="true">
+                {tab.label}
+              </span>
+              <span className="sr-only">{calendarLabel}</span>
             </Link>
           );
         })}
