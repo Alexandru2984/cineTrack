@@ -37,6 +37,7 @@ import {
   Mail,
   Loader2,
   LogOut,
+  Megaphone,
   Monitor,
   ShieldCheck,
   Trash2,
@@ -1097,8 +1098,18 @@ export default function SettingsPage() {
       <SecurityActivityCard />
       <SignOutCard />
       <Link
-        to="/about"
+        to="/whats-new"
         className="flex items-center justify-between gap-4 border-y border-[hsl(var(--border))] px-1 py-4 text-sm font-medium hover:text-[hsl(var(--primary))]"
+      >
+        <span className="flex items-center gap-2">
+          <Megaphone className="h-5 w-5 text-[hsl(var(--muted-foreground))]" aria-hidden="true" />
+          {t('news.title')}
+        </span>
+        <ChevronRight className="h-4 w-4" aria-hidden="true" />
+      </Link>
+      <Link
+        to="/about"
+        className="flex items-center justify-between gap-4 border-b border-[hsl(var(--border))] px-1 py-4 text-sm font-medium hover:text-[hsl(var(--primary))]"
       >
         <span className="flex items-center gap-2">
           <Info className="h-5 w-5 text-[hsl(var(--muted-foreground))]" aria-hidden="true" />

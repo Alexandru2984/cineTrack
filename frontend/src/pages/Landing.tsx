@@ -132,6 +132,9 @@ export default function LandingPage() {
         <Link to="/about" className="underline underline-offset-2 hover:text-[hsl(var(--foreground))]">
           {t('about.title')}
         </Link>
+        <Link to="/whats-new" className="underline underline-offset-2 hover:text-[hsl(var(--foreground))]">
+          {t('news.title')}
+        </Link>
         <Link to="/privacy" className="underline underline-offset-2 hover:text-[hsl(var(--foreground))]">
           {t('privacy.title')}
         </Link>

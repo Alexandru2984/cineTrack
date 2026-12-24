@@ -537,6 +537,17 @@ export const ro: Dictionary = {
     noHistory: 'Niciun istoric de vizionare pentru {year} încă.',
     backToStats: 'Înapoi la statistici',
   },
+  news: {
+    title: 'Ce e nou',
+    intro: 'Funcții noi și probleme reparate, cele mai noi primele.',
+    try: 'Încearcă',
+    tryAria: 'Încearcă: {feature}',
+    fixes: 'Reparat și îmbunătățit',
+    cardTitle: 'Ce e nou în Văzute',
+    cardBody: 'Anul tău în filme și seriale, platformele tale de streaming, titluri pentru doi și import din Letterboxd, IMDb și MyAnimeList.',
+    cardOpen: 'Vezi ce e nou',
+    cardHide: 'Ascunde anunțul',
+  },
   recap: {
     play: 'Pornește recap-ul',
     storyLabel: 'Recap {year}',

@@ -35,6 +35,12 @@ const PAGES = [
       'What Văzute is, who runs it, and how it handles the films and series you track. An independent, ad-free tracker.',
   },
   {
+    route: 'whats-new',
+    title: "What's new",
+    description:
+      'What was added to Văzute lately and which problems were fixed, newest first.',
+  },
+  {
     route: 'privacy',
     title: 'Privacy policy',
     description:

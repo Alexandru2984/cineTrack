@@ -94,7 +94,7 @@ export function MobileTabBar() {
                 {tab.key === 'calendar' && newEpisodeCount > 0 && (
                   <span
                     aria-hidden="true"
-                    className="absolute -right-3 -top-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-cyan-600 px-1 text-[9px] font-semibold leading-none text-white"
+                    className="absolute -right-3 -top-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-cyan-700 px-1 text-[9px] font-semibold leading-none text-white"
                   >
                     {newEpisodeCount > 99 ? '99+' : newEpisodeCount}
                   </span>

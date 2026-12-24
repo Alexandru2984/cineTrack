@@ -7,7 +7,9 @@ import {
   CheckCheck,
   Film,
   LogOut,
+  List,
   ListPlus,
+  Megaphone,
   Menu,
   MessageCircle,
   Moon,
@@ -27,6 +29,7 @@ import {
 } from '@/hooks/useNotifications';
 import { useMessageSummary } from '@/hooks/useMessages';
 import { useAuthStore } from '@/store/auth';
+import { useNews } from '@/store/news';
 import { useThemeStore } from '@/store/theme';
 import { useT } from '@/hooks/useT';
 
@@ -52,6 +55,33 @@ function UnreadBadge({ count }: { count: number }) {
     <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[hsl(var(--destructive))] px-1 text-[10px] font-semibold leading-none text-[hsl(var(--destructive-foreground))]">
       {count > 99 ? '99+' : count}
     </span>
+  );
+}
+
+/** With every word shown the menu needs 1280 px in Romanian, and below that it
+ *  ran past the edge of the window. The words leave before the icons do, those
+ *  of the account first, and stay the names of their links. */
+const MAIN_LABEL = 'sr-only lg:not-sr-only';
+const ACCOUNT_LABEL = 'sr-only xl:not-sr-only';
+
+/** In the menu only while there is something not seen yet, one tap away. The
+ *  page stays in Settings. */
+function NewsLink({ className, iconClassName }: { className: string; iconClassName: string }) {
+  const t = useT();
+  if (!useNews().unread) return null;
+  return (
+    <Link
+      to="/whats-new"
+      aria-label={t('news.title')}
+      title={t('news.title')}
+      className={`relative flex items-center justify-center rounded-md transition-colors hover:bg-[hsl(var(--accent))] ${className}`}
+    >
+      <Megaphone className={iconClassName} aria-hidden="true" />
+      <span
+        className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[hsl(var(--primary))]"
+        aria-hidden="true"
+      />
+    </Link>
   );
 }
 
@@ -110,7 +140,7 @@ export function Navbar() {
   return (
     <nav className="sticky top-0 z-50 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))]/95 pt-[env(safe-area-inset-top)] backdrop-blur">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="flex h-14 items-center justify-between md:h-16">
+        <div className="flex h-14 items-center justify-between gap-4 md:h-16">
           <Link
             to="/"
             className="flex items-center gap-2 text-xl font-bold text-[hsl(var(--primary))]"
@@ -120,42 +150,54 @@ export function Navbar() {
           </Link>
 
           {authed && (
-            <div className="hidden items-center gap-4 md:flex lg:gap-6">
+            <div className="hidden items-center gap-3 whitespace-nowrap md:flex xl:gap-4">
               <Link
                 to="/search"
+                title={t('nav.search')}
                 className="flex items-center gap-1 text-sm transition-colors hover:text-[hsl(var(--primary))]"
               >
-                <Search className="h-4 w-4" /> {t('nav.search')}
+                <Search className="h-4 w-4" aria-hidden="true" />
+                <span className={MAIN_LABEL}>{t('nav.search')}</span>
               </Link>
               <Link
                 to="/tracking"
+                title={t('nav.myList')}
                 className="flex items-center gap-1 text-sm transition-colors hover:text-[hsl(var(--primary))]"
               >
-                <BarChart3 className="h-4 w-4" /> {t('nav.myList')}
+                <List className="h-4 w-4" aria-hidden="true" />
+                <span className={MAIN_LABEL}>{t('nav.myList')}</span>
               </Link>
               <Link
                 to="/calendar"
+                title={t('nav.calendar')}
                 className="flex items-center gap-1 text-sm transition-colors hover:text-cyan-600 dark:hover:text-cyan-400"
               >
-                <CalendarDays className="h-4 w-4" /> {t('nav.calendar')}
+                <CalendarDays className="h-4 w-4" aria-hidden="true" />
+                <span className={MAIN_LABEL}>{t('nav.calendar')}</span>
                 {newEpisodeCount > 0 && (
-                  <span className="ml-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-cyan-600 px-1 text-[10px] font-semibold leading-none text-white">
+                  <span className="ml-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-cyan-700 px-1 text-[10px] font-semibold leading-none text-white">
                     {newEpisodeCount > 99 ? '99+' : newEpisodeCount}
                   </span>
                 )}
               </Link>
               <Link
                 to="/stats"
+                title={t('nav.stats')}
                 className="flex items-center gap-1 text-sm transition-colors hover:text-[hsl(var(--primary))]"
               >
-                <BarChart3 className="h-4 w-4" /> {t('nav.stats')}
+                <BarChart3 className="h-4 w-4" aria-hidden="true" />
+                <span className={MAIN_LABEL}>{t('nav.stats')}</span>
               </Link>
               <Link
                 to="/lists"
+                title={t('nav.lists')}
                 className="flex items-center gap-1 text-sm transition-colors hover:text-[hsl(var(--primary))]"
               >
-                <ListPlus className="h-4 w-4" /> {t('nav.lists')}
+                <ListPlus className="h-4 w-4" aria-hidden="true" />
+                <span className={MAIN_LABEL}>{t('nav.lists')}</span>
               </Link>
+
+              <NewsLink className="h-9 w-9" iconClassName="h-4 w-4" />
 
               <Link
                 to="/messages"
@@ -229,23 +271,30 @@ export function Navbar() {
 
               <Link
                 to={`/profile/${encodeURIComponent(user?.username ?? '')}`}
+                title={user?.username}
                 className="flex min-w-0 items-center gap-1 text-sm transition-colors hover:text-[hsl(var(--primary))]"
               >
-                <User className="h-4 w-4 shrink-0" />
-                <span className="max-w-28 truncate lg:max-w-36">{user?.username}</span>
+                <User className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className={ACCOUNT_LABEL}>
+                  <span className="block max-w-36 truncate">{user?.username}</span>
+                </span>
               </Link>
               <Link
                 to="/settings"
+                title={t('nav.settings')}
                 className="flex items-center gap-1 text-sm transition-colors hover:text-[hsl(var(--primary))]"
               >
-                <Settings className="h-4 w-4" /> {t('nav.settings')}
+                <Settings className="h-4 w-4" aria-hidden="true" />
+                <span className={ACCOUNT_LABEL}>{t('nav.settings')}</span>
               </Link>
               <button
                 type="button"
                 onClick={handleLogout}
+                title={t('nav.logout')}
                 className="flex items-center gap-1 text-sm text-[hsl(var(--muted-foreground))] transition-colors hover:text-[hsl(var(--destructive))]"
               >
-                <LogOut className="h-4 w-4" /> {t('nav.logout')}
+                <LogOut className="h-4 w-4" aria-hidden="true" />
+                <span className={ACCOUNT_LABEL}>{t('nav.logout')}</span>
               </button>
               <button
                 type="button"
@@ -276,6 +325,9 @@ export function Navbar() {
               <Link to="/about" className="text-sm hover:text-[hsl(var(--primary))]">
                 {t('nav.about')}
               </Link>
+              <Link to="/whats-new" className="text-sm hover:text-[hsl(var(--primary))]">
+                {t('news.title')}
+              </Link>
               <Link to="/privacy" className="text-sm hover:text-[hsl(var(--primary))]">
                 {t('nav.privacy')}
               </Link>
@@ -300,6 +352,7 @@ export function Navbar() {
           <div className={`flex items-center gap-1 ${authed ? 'md:hidden' : 'xl:hidden'}`}>
             {authed && (
               <>
+                <NewsLink className="h-10 w-10" iconClassName="h-5 w-5" />
                 <Link
                   to="/messages"
                   aria-label={unreadMessagesLabel(t, unreadMessageCount)}
@@ -371,6 +424,13 @@ export function Navbar() {
               onClick={() => setMobileOpen(false)}
             >
               {t('nav.about')}
+            </Link>
+            <Link
+              to="/whats-new"
+              className="block py-2 text-sm"
+              onClick={() => setMobileOpen(false)}
+            >
+              {t('news.title')}
             </Link>
             <Link
               to="/privacy"

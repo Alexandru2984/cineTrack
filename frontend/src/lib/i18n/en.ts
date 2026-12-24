@@ -534,6 +534,17 @@ export const en = {
     noHistory: 'No watch history for {year} yet.',
     backToStats: 'Back to stats',
   },
+  news: {
+    title: "What's new",
+    intro: 'New features and the problems that were fixed, newest first.',
+    try: 'Try it',
+    tryAria: 'Try it: {feature}',
+    fixes: 'Fixed and improved',
+    cardTitle: "What's new in Văzute",
+    cardBody: 'Your year in film and TV, your streaming services, picks for two, and imports from Letterboxd, IMDb, and MyAnimeList.',
+    cardOpen: "See what's new",
+    cardHide: 'Hide this',
+  },
   recap: {
     play: 'Play your recap',
     storyLabel: '{year} recap',

@@ -54,7 +54,7 @@ async function stubAuthenticatedApp(page: Page) {
     }
     if (path === '/api/calendar/summary') {
       return route.fulfill({
-        json: { new_count: 0, planned_count: 0, last_synced_at: null },
+        json: { new_count: 120, planned_count: 0, last_synced_at: null },
       });
     }
     if (path === '/api/calendar/up-next') return route.fulfill({ json: { items: [] } });
@@ -243,6 +243,7 @@ const PUBLIC_ROUTES = [
   '/privacy',
   '/terms',
   '/about',
+  '/whats-new',
   '/community-guidelines',
   '/forgot-password',
   '/reset-password',
@@ -300,6 +301,24 @@ for (const path of PRIVATE_ROUTES) {
     expect(uiErrors).toEqual([]);
   });
 }
+
+// Romanian has the longer words. With all of them shown the menu ran past the
+// edge of every window between 768 and 1280 px, and nobody measured it.
+test('the menu fits the window at every width', async ({ page }) => {
+  await stubAuthenticatedApp(page);
+  await page.addInitScript(() => localStorage.setItem('vazute-locale', 'ro'));
+  await page.goto('/notifications');
+  await expect(page.locator('main h1').first()).toBeVisible();
+  for (const width of [320, 767, 768, 1023, 1024, 1279, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(page.getByRole('link', { name: 'Ce e nou' })).toBeVisible();
+    const past = await page
+      .locator('nav')
+      .first()
+      .evaluate((nav) => nav.scrollWidth - nav.clientWidth);
+    expect(past, `menu past the edge at ${width} px`).toBeLessThanOrEqual(0);
+  }
+});
 
 test('report dialog is keyboard reachable and meets WCAG A/AA checks', async ({ page }) => {
   await stubAuthenticatedApp(page);
