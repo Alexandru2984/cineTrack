@@ -147,8 +147,16 @@ for required in 'location ~ "\^/lists/' 'location ~ "\^/media/' \
   fi
 done
 
+mkdir -p "$WORK_DIR/snippets"
+cat > "$WORK_DIR/snippets/block-probe-extensions.conf" <<'EOF'
+location ~* ^(?!/api/)(?:.*\.(?:php|phtml|phar|asp|aspx|jsp|cgi|sql|sqlite|sqlite3|bak|old|orig|swp)|.*\.sql\.(?:gz|bz2|zip|tar|tgz|rar))$ {
+    return 404;
+}
+EOF
+
 docker run --detach --name "$CONTAINER" --network host \
   --volume "$WORK_DIR/nginx.conf:/etc/nginx/nginx.conf:ro" \
+  --volume "$WORK_DIR/snippets/block-probe-extensions.conf:/etc/nginx/snippets/block-probe-extensions.conf:ro" \
   nginx:alpine >/dev/null
 
 # Wait for a 200, not merely for an answer. nginx starts long before the stubs

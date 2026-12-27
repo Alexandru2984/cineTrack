@@ -56,7 +56,7 @@ class Stub(BaseHTTPRequestHandler):
     def do_GET(self):
         body = "\n".join(
             f"{name}: {self.headers.get(name, '<absent>')}"
-            for name in ("X-Forwarded-For", "X-Real-IP", "X-Forwarded-Proto", "Host")
+            for name in ("X-Forwarded-For", "X-Real-IP", "CF-Connecting-IP", "X-Forwarded-Proto", "Host")
         ).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/plain")
@@ -81,7 +81,7 @@ STUB_PID=$!
   echo 'http {'
   echo '  server {'
   echo "    listen $EDGE_PORT;"
-  grep -E '^\s+proxy_set_header ' "$VHOST" | head -4
+  grep -E '^\s+proxy_set_header ' "$VHOST" | head -5
   sed -n '/location = \/api\/events {/,/^    }/p' "$VHOST" \
     | sed -e "s/127\.0\.0\.1:8090/127.0.0.1:$BACKEND_PORT/g" \
           -e '/limit_conn/d' -e '/limit_req/d'
@@ -110,12 +110,18 @@ failures=0
 for path in "/" "/api/events"; do
   observed="$(curl --silent --max-time 5 \
     --header "X-Forwarded-For: $SPOOFED" \
+    --header "CF-Connecting-IP: $SPOOFED" \
     "http://127.0.0.1:$EDGE_PORT$path" || true)"
 
   forwarded="$(sed -n 's/^X-Forwarded-For: //p' <<<"$observed")"
   if [[ "$forwarded" == *"$SPOOFED"* ]]; then
     echo "nginx proxy headers: $path handed the upstream the client's own" \
          "X-Forwarded-For ($forwarded); the rate limiter would key on it" >&2
+    failures=$((failures + 1))
+  fi
+  cf_ip="$(sed -n 's/^CF-Connecting-IP: //p' <<<"$observed")"
+  if [[ "$cf_ip" != "<absent>" && -n "$cf_ip" ]]; then
+    echo "nginx proxy headers: $path forwarded CF-Connecting-IP ($cf_ip) instead of stripping it" >&2
     failures=$((failures + 1))
   fi
   for header in X-Real-IP X-Forwarded-Proto Host; do
