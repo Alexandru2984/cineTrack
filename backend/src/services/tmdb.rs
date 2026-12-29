@@ -1781,7 +1781,9 @@ impl TmdbService {
                 let _ = sqlx::query(
                     r#"INSERT INTO seasons (media_id, season_number, name, episode_count, air_date)
                     VALUES ($1, $2, $3, $4, $5)
-                    ON CONFLICT (media_id, season_number) DO UPDATE SET name = $3, episode_count = $4, air_date = $5"#
+                    ON CONFLICT (media_id, season_number) DO UPDATE SET name = $3, episode_count = $4, air_date = $5
+                    WHERE (seasons.name, seasons.episode_count, seasons.air_date)
+                        IS DISTINCT FROM (EXCLUDED.name, EXCLUDED.episode_count, EXCLUDED.air_date)"#
                 )
                 .bind(media.id)
                 .bind(s.season_number)
@@ -1882,6 +1884,8 @@ impl TmdbService {
             Err(error) => return Err(error),
         };
 
+        // A refresh usually brings back what is already stored. Rewriting those rows
+        // anyway was the second largest source of WAL in this database.
         let mut tx = pool.begin().await?;
         for ep in &tmdb_episodes.episodes {
             let ep_air_date = ep
@@ -1892,7 +1896,9 @@ impl TmdbService {
                 r#"INSERT INTO episodes (season_id, episode_number, name, overview, runtime_minutes, air_date, still_path)
                 VALUES ($1, $2, $3, $4, $5, $6, $7)
                 ON CONFLICT (season_id, episode_number)
-                DO UPDATE SET name = $3, overview = $4, runtime_minutes = $5, air_date = $6, still_path = $7"#
+                DO UPDATE SET name = $3, overview = $4, runtime_minutes = $5, air_date = $6, still_path = $7
+                WHERE (episodes.name, episodes.overview, episodes.runtime_minutes, episodes.air_date, episodes.still_path)
+                    IS DISTINCT FROM (EXCLUDED.name, EXCLUDED.overview, EXCLUDED.runtime_minutes, EXCLUDED.air_date, EXCLUDED.still_path)"#
             )
             .bind(season.id)
             .bind(ep.episode_number)

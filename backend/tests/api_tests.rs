@@ -11003,6 +11003,96 @@ async fn test_warm_episode_cache_avoids_upstream_request() {
 
 #[actix_web::test]
 #[ignore = "requires test DB"]
+async fn test_refreshing_a_season_rewrites_only_changed_episodes() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let upstream = actix_web::rt::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut request = vec![0_u8; 4096];
+        let read = stream.read(&mut request).await.unwrap();
+        let request = String::from_utf8_lossy(&request[..read]);
+        assert!(request.starts_with("GET /tv/993011/season/1?"));
+        // Episode 1 is what the database holds, NULLs included. Episode 2 got an air date.
+        let body = r#"{
+            "episodes": [
+                {"episode_number": 1, "name": "Same", "air_date": "2026-01-01"},
+                {"episode_number": 2, "name": "Dated", "air_date": "2026-01-08"}
+            ]
+        }"#;
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        stream.write_all(response.as_bytes()).await.unwrap();
+    });
+
+    let pool = setup_pool().await;
+    clean_db(&pool).await;
+    let mut config = test_config();
+    config.tmdb_base_url = format!("http://{address}");
+    let app = actix_test::init_service(create_app_with_config(pool.clone(), config)).await;
+    let (token, _, _) = register_user(&app, "sameeps", "sameeps@mailbox.dev", "Pass1234").await;
+
+    let media_id = sqlx::query_scalar::<_, Uuid>(
+        r#"INSERT INTO media (tmdb_id, media_type, title)
+        VALUES (993011, 'tv', 'Unchanged Show')
+        RETURNING id"#,
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let season_id = sqlx::query_scalar::<_, Uuid>(
+        r#"INSERT INTO seasons (media_id, season_number, name, episode_count)
+        VALUES ($1, 1, 'Season 1', 2)
+        RETURNING id"#,
+    )
+    .bind(media_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"INSERT INTO episodes (season_id, episode_number, name, air_date)
+        VALUES ($1, 1, 'Same', '2026-01-01'), ($1, 2, 'Dated', NULL)"#,
+    )
+    .bind(season_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // `xmin` names the transaction that wrote a row version, so it shows a rewrite
+    // that left every value as it was.
+    let versions = || {
+        sqlx::query_as::<_, (String, Option<chrono::NaiveDate>)>(
+            "SELECT xmin::text, air_date FROM episodes WHERE season_id = $1 ORDER BY episode_number",
+        )
+        .bind(season_id)
+        .fetch_all(&pool)
+    };
+    let before = versions().await.unwrap();
+
+    let req = actix_test::TestRequest::get()
+        .uri(&format!("/api/media/{media_id}/seasons/1/episodes"))
+        .insert_header(("Authorization", format!("Bearer {token}")))
+        .peer_addr(peer_addr())
+        .to_request();
+    let resp = actix_test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+    upstream.await.unwrap();
+
+    let after = versions().await.unwrap();
+    assert_eq!(
+        after[0].0, before[0].0,
+        "an unchanged episode was rewritten"
+    );
+    assert_ne!(after[1].0, before[1].0);
+    assert_eq!(after[1].1, chrono::NaiveDate::from_ymd_opt(2026, 1, 8));
+}
+
+#[actix_web::test]
+#[ignore = "requires test DB"]
 async fn test_refreshing_a_season_drops_episodes_tmdb_no_longer_lists() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
