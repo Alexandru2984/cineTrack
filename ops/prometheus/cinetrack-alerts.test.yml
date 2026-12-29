@@ -352,6 +352,7 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
+              state: failed
             exp_annotations:
               summary: Văzute auto-deploy stops before the release is live
               description: A build, a configuration check or a migration failed in several runs in a row. Production still runs the previous revision. Read auto-deploy.log.
