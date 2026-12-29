@@ -20,7 +20,8 @@ REPO_DIR="${DEPLOY_DRIFT_REPO_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 STATE_DIR="${DEPLOY_DRIFT_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/cinetrack}"
 METRICS_FILE="${DEPLOY_DRIFT_METRICS_FILE:-$STATE_DIR/deploy_drift.prom}"
 BRANCH="${DEPLOY_DRIFT_BRANCH:-origin/main}"
-VHOST_SOURCE="${DEPLOY_DRIFT_VHOST_SOURCE:-$REPO_DIR/nginx/vazute.com.conf}"
+# A file to compare instead of the one on the branch; for the contract test.
+VHOST_SOURCE="${DEPLOY_DRIFT_VHOST_SOURCE:-}"
 VHOST_DEPLOYED="${DEPLOY_DRIFT_VHOST_DEPLOYED:-/etc/nginx/sites-available/vazute.com}"
 
 # Production is not one artifact. The backend image, the frontend image and the
@@ -93,8 +94,17 @@ done
 # did not look at it at all: drift was caught only when somebody happened to run
 # the local gate.
 vhost_pending=0
+# Read from the branch, like the images. The checkout on this host is nobody's
+# release: nothing updates it, so its copy says what was wanted some time ago.
+expected_vhost() {
+  if [[ -n "$VHOST_SOURCE" ]]; then
+    cat "$VHOST_SOURCE"
+  else
+    git -C "$REPO_DIR" show "$BRANCH:nginx/vazute.com.conf" 2>/dev/null
+  fi
+}
 if [[ -r "$VHOST_DEPLOYED" ]]; then
-  cmp -s "$VHOST_SOURCE" "$VHOST_DEPLOYED" || vhost_pending=1
+  expected_vhost | cmp -s - "$VHOST_DEPLOYED" || vhost_pending=1
 else
   # Unreadable means this is not the production host; report nothing rather
   # than a drift nobody here can act on.
@@ -144,5 +154,5 @@ for artifact in "${!artifact_known[@]}"; do
   fi
 done
 if (( vhost_pending > 0 )); then
-  echo "[$(date -u +%FT%TZ)] the deployed nginx vhost differs from $VHOST_SOURCE." >&2
+  echo "[$(date -u +%FT%TZ)] the deployed nginx vhost differs from nginx/vazute.com.conf on $BRANCH." >&2
 fi

@@ -154,6 +154,21 @@ else
   fail "a missing vhost file was reported as drift"
 fi
 
+# ── The expected vhost comes from the branch, not from the checkout ─────
+#
+# Nothing updates the checkout on the production host any more, so its file is
+# whatever was there last.
+commit nginx/vazute.com.conf "current vhost" 'nginx: current' >/dev/null
+git -C "$REPO" branch -f drift-target HEAD
+printf 'left over\n' > "$REPO/nginx/vazute.com.conf"
+printf 'current vhost\n' > "$WORK_DIR/vhost.deployed"
+out="$(run_check "" "$WORK_DIR/vhost.deployed" "$HEAD_REV" "$HEAD_REV")"
+if [[ "$(metric "$out" 'cinetrack_deploy_pending_commits{artifact="nginx"}')" == "0" ]]; then
+  pass "an old file in the checkout is not mistaken for the wanted vhost"
+else
+  fail "the vhost was compared with the checkout instead of the branch"
+fi
+
 printf '\n'
 if (( FAILURES > 0 )); then
   printf 'deploy drift contract: %d failure(s)\n' "$FAILURES"
