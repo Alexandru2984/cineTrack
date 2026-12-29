@@ -539,6 +539,9 @@ jobs:
       - name: Catalog job tests
         run: scripts/tests/catalog_jobs_test.sh
 
+      - name: Catalog import on the real schema
+        run: python3 scripts/tests/catalog_reconcile_test.py
+
       - name: IndexNow submission tests
         run: python3 scripts/tests/indexnow_test.py
 

@@ -43,9 +43,14 @@ ON CONFLICT (media_type, tmdb_id) DO UPDATE SET
 WHERE (catalog_external_ids.adult, catalog_external_ids.video, catalog_external_ids.popularity)
       IS DISTINCT FROM (EXCLUDED.adult, EXCLUDED.video, EXCLUDED.popularity);
 
+-- About 1,500 of 1.5 million titles change in a day. The join leaves the others
+-- out: ON CONFLICT locks every row it meets, also one that its WHERE then skips,
+-- and that lock writes the page and its WAL.
 INSERT INTO catalog_external_titles (media_type, tmdb_id, title)
-SELECT media_type, tmdb_id, title
-FROM catalog_external_ids_staging
+SELECT media_type, tmdb_id, staged.title
+FROM catalog_external_ids_staging staged
+LEFT JOIN catalog_external_titles known USING (media_type, tmdb_id)
+WHERE known.title IS DISTINCT FROM staged.title
 ON CONFLICT (media_type, tmdb_id) DO UPDATE SET
     title = EXCLUDED.title,
     updated_at = NOW()
