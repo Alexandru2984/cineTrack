@@ -321,3 +321,41 @@ tests:
             exp_annotations:
               summary: Văzute stopped fetching new images for now
               description: The image proxy refused cache misses because one address, or all of them together, used up the day's budget. Cached images still serve. Look in the nginx access log for the address requesting many different /api/img names.
+
+  - name: scheduled jobs on another revision than the containers are reported
+    interval: 1m
+    input_series:
+      # Out of step for half an hour around one deploy, then for good.
+      - series: cinetrack_jobs_release_success
+        values: "1x10 0x30 1x20 0x120"
+      - series: 'cinetrack_auto_deploy_state{state="failed"}'
+        values: "0x60 1x10 0x20 1x40"
+      - series: 'cinetrack_auto_deploy_state{state="waiting_jobs"}'
+        values: "0x181"
+    alert_rule_test:
+      - eval_time: 41m
+        alertname: CineTrackJobsReleaseOutOfSync
+        exp_alerts: []
+      - eval_time: 150m
+        alertname: CineTrackJobsReleaseOutOfSync
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: Văzute scheduled jobs do not run the deployed revision
+              description: The import, hydration, backup and other cron jobs run a different revision than the backend container. Read auto-deploy.log.
+      - eval_time: 71m
+        alertname: CineTrackAutoDeployFailed
+        exp_alerts: []
+      - eval_time: 125m
+        alertname: CineTrackAutoDeployFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              state: failed
+            exp_annotations:
+              summary: Văzute auto-deploy stops before the release is live
+              description: A build, a configuration check or a migration failed in several runs in a row. Production still runs the previous revision. Read auto-deploy.log.
+      - eval_time: 180m
+        alertname: CineTrackAutoDeployWaitingForJobs
+        exp_alerts: []

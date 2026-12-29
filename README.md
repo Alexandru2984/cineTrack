@@ -477,6 +477,8 @@ The public title pages (`/ro/film/…`, `/en/movie/…`) are listed in the sitem
 0 13 * * * /path/to/cineTrack/scripts/indexnow_submit.py >> /var/log/vazute-indexnow.log 2>&1
 ```
 
+These lines run the scripts from a checkout. On a host that uses `scripts/auto_deploy.sh`, cron calls them through `scripts/run_job.sh` instead, so that the jobs always run the deployed revision; see "Scheduled jobs" in [docs/release-process.md](docs/release-process.md).
+
 Every alert above depends on Prometheus running, which no Prometheus rule can check. The watchdog runs from cron instead:
 - It starts a monitoring container that went down with the host and was not brought back.
 - It mails `CineTrackMonitoringDown` straight through Alertmanager when Prometheus is down, unhealthy, has no rules loaded, or has no Alertmanager.

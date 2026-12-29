@@ -182,7 +182,7 @@ known.
 that is safe. It runs from cron on the VPS:
 
 ```cron
-*/10 * * * * /usr/bin/flock -n /tmp/cinetrack_auto_deploy.lock /home/micu/vazute/cineTrack/scripts/auto_deploy.sh >> /home/micu/backups/vazute/auto-deploy.log 2>&1
+*/10 * * * * /usr/bin/flock -n /tmp/cinetrack_auto_deploy.lock /home/micu/.local/state/cinetrack/jobs/current/scripts/run_job.sh auto_deploy.sh >> /home/micu/backups/vazute/auto-deploy.log 2>&1
 ```
 
 `flock -n` matters: a build outlasts the ten-minute interval, and two deploys
@@ -265,6 +265,43 @@ A rollback that does not restore health reports `stuck` as well, for the same
 reason — the images were never the problem, and closing the alert would close
 it on an outage still in progress.
 
+The health check also reads the page the frontend serves and requests the
+script that page loads, and it compares the revision label of both containers
+with the commit being deployed. A page that answers 200 without its bundle, or
+old containers that are still healthy, is not a release.
+
+A revision that was rolled back or left stuck is recorded in
+`~/.local/state/cinetrack/auto_deploy.failed` and is not tried again: the next
+cron run would find the same green commit and take production down once more. A
+new commit clears the record. To retry the same one, delete the file.
+
+### Scheduled jobs
+
+Cron does not run scripts from the checkout. Each deploy prepares a read-only
+copy of the repository in `~/.local/state/cinetrack/jobs/releases/<revision>`
+and checks that every scheduled script parses and finds its Python modules.
+After the containers are healthy it moves the `jobs/current` link. The previous
+copy stays for a rollback.
+
+Every cron line has the same form:
+
+```cron
+15 11 * * * /home/micu/.local/state/cinetrack/jobs/current/scripts/run_job.sh sync_tmdb_catalog.py >> /home/micu/backups/vazute/catalog.log 2>&1
+```
+
+- A deploy that fails or rolls back does not move the link, so the jobs and the
+  containers stay on the same revision. If the containers are put back by hand,
+  the next run moves the jobs back too.
+- A job that writes data holds `jobs/activity.lock` until it ends. A deploy
+  waits up to fifteen minutes for it before it replaces anything, then reports
+  `waiting_jobs` and leaves the release for the next run.
+- A job that starts during a deploy waits, and then runs the release that is
+  live.
+- Settings still come from `.env.prod` in the checkout. The copies hold no
+  secrets.
+
+`cat ~/.local/state/cinetrack/jobs/current/RELEASE` shows the revision cron runs.
+
 ### What it reports
 
 Textfile metrics next to `deploy_drift.prom`, one gauge per state:
@@ -280,6 +317,8 @@ Textfile metrics next to `deploy_drift.prom`, one gauge per state:
 | `edge_unhealthy` | containers fine, public URL not — nginx or Cloudflare |
 | `blocked_api` | GitHub could not be asked; rate limit or network |
 | `stuck` | failed and could not be undone — needs a person |
+| `failed` | a build, check or migration failed; nothing was replaced |
+| `waiting_jobs` | a scheduled job is running; the next run tries again |
 
 `CineTrackAutoDeployNotRunning` fires if no run reports for an hour, so the
 mechanism disappearing is itself visible rather than looking like calm.

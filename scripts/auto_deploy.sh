@@ -86,6 +86,21 @@ PROMETHEUS_CONTAINER="${AUTO_DEPLOY_PROMETHEUS_CONTAINER:-cinetrack-monitoring-p
 # Dependabot bumped that file (2026-11-01).
 PROMTOOL_IMAGE="${AUTO_DEPLOY_PROMTOOL_IMAGE:-}"
 MONITORING_FILES=(prometheus.yml cinetrack-alerts.yml)
+# What cron runs: one immutable copy of the repository per revision, and a
+# `current` link that moves when a deploy succeeds. See `scripts/run_job.sh`.
+JOBS_DIR="${AUTO_DEPLOY_JOBS_DIR:-$STATE_DIR/jobs}"
+JOBS_METRICS_FILE="${AUTO_DEPLOY_JOBS_METRICS_FILE:-$STATE_DIR/jobs_release.prom}"
+# How long a deploy waits for a running job before it leaves the release for the
+# next run. The daily import takes about five minutes.
+JOBS_WAIT="${AUTO_DEPLOY_JOBS_WAIT:-900}"
+SCHEDULED_JOBS=(
+  auto_deploy.sh backup_restore_drill.sh backup_to_r2.sh check_deploy_drift.sh
+  hydrate_tmdb_catalog.sh indexnow_submit.py monitoring_watchdog.sh
+  sync_release_schedules.sh sync_tmdb_catalog.py
+)
+# The last revision that shipped and failed. Without it the next run, ten
+# minutes later, finds the same green commit and takes production down again.
+FAILED_FILE="$STATE_DIR/auto_deploy.failed"
 
 # Checks that cannot speak for what this deploys.
 #
@@ -143,8 +158,10 @@ fi
 # Every state is written every run, including the zeros. A series that only
 # appears when it is true cannot be alerted on with `== 1` without also
 # alerting the moment it goes away.
-STATES=(idle deployed waiting_ci blocked_ci blocked_nginx rolled_back stuck edge_unhealthy blocked_api)
+STATES=(idle deployed waiting_ci blocked_ci blocked_nginx rolled_back stuck edge_unhealthy blocked_api waiting_jobs failed)
+REPORTED=0
 report() {
+  REPORTED=1
   local current="$1" revision="${2:-}"
   local tmp
   tmp="$(mktemp "${METRICS_FILE}.XXXXXX")"
@@ -274,13 +291,134 @@ sync_monitoring() {
   mv -f "$tmp" "$MONITORING_METRICS_FILE"
 }
 
+# ── Scheduled jobs ──────────────────────────────────────────────────────
+#
+# Prepared before anything is replaced, activated only after the containers are
+# healthy. A failed deploy therefore leaves cron on the revision it had.
+
+jobs_revision() {
+  sed -n 's/^revision=//p' "$JOBS_DIR/current/RELEASE" 2>/dev/null || true
+}
+
+hold_jobs() {
+  local wait="$1"
+  mkdir -p "$JOBS_DIR/releases"
+  exec {activity_lock}<>"$JOBS_DIR/activity.lock"
+  flock -x -w "$wait" "$activity_lock"
+}
+let_jobs_run() { exec {activity_lock}>&-; }
+
+# Build the copy under another name and rename it into place, so a directory
+# named after a revision is always complete.
+prepare_jobs() {
+  local revision="$1" release="$JOBS_DIR/releases/$1" staged job
+  [[ -f "$release/RELEASE" ]] && return 0
+  mkdir -p "$JOBS_DIR/releases"
+  staged="$(mktemp -d "$JOBS_DIR/releases/.staged.XXXXXX")"
+  if ! git -C "$REPO_DIR" archive "$revision" | tar -x -C "$staged"; then
+    say "could not extract ${revision:0:8} for the scheduled jobs"
+    rm -rf "$staged"
+    return 1
+  fi
+  for job in run_job.sh "${SCHEDULED_JOBS[@]}"; do
+    if [[ ! -x "$staged/scripts/$job" ]] || ! check_job "$staged/scripts/$job"; then
+      say "scripts/$job at ${revision:0:8} cannot run on this host"
+      rm -rf "$staged"
+      return 1
+    fi
+  done
+  printf 'revision=%s\nrepository=%s\nprepared_at=%s\n' \
+    "$revision" "$REPO_DIR" "$(date -u +%FT%TZ)" > "$staged/RELEASE"
+  chmod -R a-w "$staged"
+  mv -T "$staged" "$release"
+}
+
+# It parses, and what it imports is installed. Nothing of the job itself runs.
+check_job() {
+  case "$1" in
+    *.sh) bash -n "$1" ;;
+    *.py) python3 - "$1" <<'PY'
+import ast, importlib.util, sys
+tree = ast.parse(open(sys.argv[1], encoding="utf-8").read())
+names = set()
+for node in ast.walk(tree):
+    if isinstance(node, ast.Import):
+        names.update(alias.name.split(".")[0] for alias in node.names)
+    elif isinstance(node, ast.ImportFrom) and node.level == 0:
+        names.add(node.module.split(".")[0])
+missing = sorted(n for n in names if importlib.util.find_spec(n) is None)
+if missing:
+    sys.exit("missing Python modules: " + ", ".join(missing))
+PY
+      ;;
+  esac
+}
+
+# Needs `hold_jobs`. One rename moves every job at once; the release before it
+# stays, and anything older goes.
+activate_jobs() {
+  local revision="$1" previous release
+  previous="$(readlink "$JOBS_DIR/current" 2>/dev/null || true)"
+  if [[ "$previous" != "releases/$revision" ]]; then
+    ln -sfn "releases/$revision" "$JOBS_DIR/.current.new"
+    mv -T "$JOBS_DIR/.current.new" "$JOBS_DIR/current"
+    say "scheduled jobs now run ${revision:0:8}"
+  fi
+  for release in "$JOBS_DIR"/releases/* "$JOBS_DIR"/releases/.staged.*; do
+    [[ -d "$release" ]] || continue
+    case "releases/${release##*/}" in "releases/$revision" | "$previous") continue ;; esac
+    # Only after a switch: on a quiet run `previous` is the live release, and
+    # the one kept for a rollback would look unused.
+    [[ "$previous" == "releases/$revision" ]] && continue
+    chmod -R u+w "$release"
+    rm -rf "$release"
+  done
+}
+
+report_jobs() {
+  local running="$1" ok=0 tmp
+  [[ -n "$running" && "$(jobs_revision)" == "$running" ]] && ok=1
+  tmp="$(mktemp "${JOBS_METRICS_FILE}.XXXXXX")"
+  {
+    printf '# HELP cinetrack_jobs_release_success Whether the scheduled jobs run the revision of the backend container.\n'
+    printf '# TYPE cinetrack_jobs_release_success gauge\n'
+    printf 'cinetrack_jobs_release_success %s\n' "$ok"
+    printf '# HELP cinetrack_jobs_release_info The revision the scheduled jobs run.\n'
+    printf '# TYPE cinetrack_jobs_release_info gauge\n'
+    printf 'cinetrack_jobs_release_info{revision="%s"} 1\n' "$(jobs_revision)"
+  } > "$tmp"
+  chmod 0644 "$tmp"
+  mv -f "$tmp" "$JOBS_METRICS_FILE"
+}
+
+# Bring the jobs to the revision that is running, for the first run on a host
+# and for a rollback made by hand. A busy job lock is left for the next run.
+sync_jobs() {
+  local revision="$1"
+  (( DRY_RUN == 1 )) && return 0
+  if [[ "$(jobs_revision)" != "$revision" ]]; then
+    # A revision from before run_job.sh cannot be a jobs release. The jobs stay
+    # where they are and the metric says so.
+    if git -C "$REPO_DIR" cat-file -e "$revision:scripts/run_job.sh" 2>/dev/null \
+      && prepare_jobs "$revision"; then
+      if hold_jobs 0; then
+        activate_jobs "$revision"
+      else
+        say "a scheduled job is running; its release changes on the next run"
+      fi
+      let_jobs_run
+    fi
+  fi
+  report_jobs "$revision"
+}
+
 compose() {
   docker compose -p cinetrack -f "$BUILD_DIR/docker-compose.prod.yml" \
     --project-directory "$BUILD_DIR" --env-file "$ENV_FILE" "$@"
 }
 
 deployed_revision() {
-  docker inspect cinetrack-backend-1 \
+  docker inspect "${1:-cinetrack-backend-1}" \
     --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true
 }
 
@@ -319,11 +457,20 @@ github_api() {
     "https://api.github.com/repos/$REPO_SLUG/$1"
 }
 
+# The page and the script it loads. A page can answer 200 while the bundle it
+# names is missing or unreadable, and then nothing renders.
+probe_frontend() {
+  local page asset
+  page="$(curl --fail --silent --max-time 10 "$LOCAL_FRONTEND_URL" 2>/dev/null)" || return 1
+  asset="$(grep -oE '/assets/[A-Za-z0-9._-]+\.js' <<<"$page" | head -n 1)" || return 1
+  probe "${LOCAL_FRONTEND_URL%/}$asset"
+}
+
 # Both containers, on their own published ports. This is the rollback trigger.
 healthy() {
   local attempt=0
-  while (( attempt < HEALTH_ATTEMPTS )); do
-    if probe "$LOCAL_BACKEND_URL" && probe "$LOCAL_FRONTEND_URL"; then
+  while (( attempt < ${1:-$HEALTH_ATTEMPTS} )); do
+    if probe "$LOCAL_BACKEND_URL" && probe_frontend; then
       return 0
     fi
     attempt=$((attempt + 1))
@@ -372,6 +519,26 @@ current="$(deployed_revision)"
 if [[ -n "$current" && "$current" != unknown ]] \
   && git -C "$REPO_DIR" cat-file -e "${current}^{commit}" 2>/dev/null; then
   sync_monitoring "$current"
+fi
+
+# A revision that already failed here is not tried again: the commit has not
+# changed, so neither has the reason. A new commit clears this by itself; to
+# retry the same one, delete the file.
+read -r failed_revision failed_state < <(cat "$FAILED_FILE" 2>/dev/null || true) || true
+if [[ -n "${failed_revision:-}" && "$failed_revision" == "$target" ]]; then
+  if [[ "$target" == "$current" ]] && healthy 1; then
+    say "${target:0:8} failed earlier and answers now"
+    (( DRY_RUN == 1 )) || rm -f "$FAILED_FILE"
+  else
+    say "${target:0:8} already failed here ($failed_state); waiting for a new commit"
+    report "$failed_state" "$target"
+    exit 0
+  fi
+fi
+
+if [[ -n "$current" && "$current" != unknown ]] \
+  && git -C "$REPO_DIR" cat-file -e "${current}^{commit}" 2>/dev/null; then
+  sync_jobs "$current"
 fi
 
 if [[ "$target" == "$current" ]]; then
@@ -581,15 +748,33 @@ fi
 
 say "deploying ${target:0:8} (production has ${current:0:8}); migrations=$migrations_added"
 
+# From here on a command that fails ends the script. That used to end it without
+# a word: the metric kept the state of the run before, and a build that broke
+# looked like a quiet night.
+# shellcheck disable=SC2317,SC2329  # called by the trap
+finish() {
+  local status=$?
+  cleanup_worktree
+  if (( REPORTED == 0 )); then
+    say "stopped before ${target:0:8} was live (exit $status)"
+    report failed "$target"
+  fi
+}
+trap finish EXIT
+
+prepare_jobs "$target"
 cleanup_worktree
 git -C "$REPO_DIR" worktree add --detach --quiet "$BUILD_DIR" "$target"
-trap cleanup_worktree EXIT
 
-# Keep what is running, so there is something to return to.
+# Keep what is running, so there is something to return to. Taken from the
+# containers, not from `:latest`: a run that built and then stopped leaves its
+# own unproven image under that name, and the next run would have saved it as
+# the one to go back to.
 rollback_ready=1
 for image in cinetrack-backend cinetrack-frontend; do
-  if docker image inspect "$image:latest" >/dev/null 2>&1; then
-    docker tag "$image:latest" "$image:rollback"
+  running_image="$(docker inspect --format '{{.Image}}' "$image-1" 2>/dev/null || true)"
+  if [[ -n "$running_image" ]] && docker image inspect "$running_image" >/dev/null 2>&1; then
+    docker tag "$running_image" "$image:rollback"
   else
     rollback_ready=0
   fi
@@ -601,12 +786,29 @@ compose up -d db
 GIT_REVISION="$target" compose build backend frontend
 compose run --rm --no-deps backend /usr/local/bin/cinetrack --check-config
 compose run --rm --no-deps backend /usr/local/bin/cinetrack --check-smtp
+
+# Hydration and the release sync run inside the container about to be replaced,
+# and the import writes the tables a migration may change. None of them is
+# interrupted: the build is cached, and the next run tries again.
+if ! hold_jobs "$JOBS_WAIT"; then
+  say "a scheduled job is still running after ${JOBS_WAIT}s; ${target:0:8} waits for the next run"
+  report waiting_jobs "$target"
+  exit 0
+fi
+
 compose --profile ops run --rm migrate
 "$BUILD_DIR/scripts/provision_db_role.sh" "$ENV_FILE"
 archive_backend_log
-compose up -d
+# Not left to `set -e`: a container that cannot start makes this fail, and that
+# is the moment the rollback below exists for.
+compose up -d || say "docker compose could not start ${target:0:8}"
 
-if healthy; then
+if healthy && [[ "$(deployed_revision)" == "$target" \
+    && "$(deployed_revision cinetrack-frontend-1)" == "$target" ]]; then
+  rm -f "$FAILED_FILE"
+  activate_jobs "$target"
+  let_jobs_run
+  report_jobs "$target"
   if edge_healthy; then
     say "healthy on ${target:0:8}"
     report deployed "$target"
@@ -624,11 +826,13 @@ say "containers unhealthy after deploying ${target:0:8}"
 
 if (( migrations_added > 0 )); then
   say "this revision applied $migrations_added migration(s): the previous image would refuse to start against the new schema. leaving it up for a human."
+  printf '%s stuck\n' "$target" > "$FAILED_FILE"
   report stuck "$target"
   exit 1
 fi
 if (( rollback_ready == 0 )); then
   say "no saved images to return to."
+  printf '%s stuck\n' "$target" > "$FAILED_FILE"
   report stuck "$target"
   exit 1
 fi
@@ -639,13 +843,15 @@ for image in cinetrack-backend cinetrack-frontend; do
 done
 # The failed revision's log is the one most worth keeping.
 archive_backend_log
-compose up -d
+compose up -d || say "docker compose could not start ${current:0:8} again"
 
 if healthy; then
   say "rolled back to ${current:0:8} and healthy"
+  printf '%s rolled_back\n' "$target" > "$FAILED_FILE"
   report rolled_back "$target"
 else
   say "still unhealthy after rollback"
+  printf '%s stuck\n' "$target" > "$FAILED_FILE"
   report stuck "$target"
 fi
 exit 1

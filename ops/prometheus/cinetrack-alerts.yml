@@ -397,6 +397,39 @@ groups:
           summary: Văzute containers are healthy but the public URL is not
           description: A deploy succeeded and both containers answer locally, but https://vazute.com/api/health does not. Check nginx and Cloudflare, not the release.
 
+      # Nothing was replaced, so production is fine and stays on the revision
+      # it had. A build, a configuration check or a migration did not finish.
+      - alert: CineTrackAutoDeployFailed
+        expr: cinetrack_auto_deploy_state{state="failed"} == 1
+        for: 25m
+        labels:
+          severity: warning
+        annotations:
+          summary: Văzute auto-deploy stops before the release is live
+          description: A build, a configuration check or a migration failed in several runs in a row. Production still runs the previous revision. Read auto-deploy.log.
+
+      # A job runs for minutes. A deploy that waits for hours means a job hangs
+      # and holds the lock.
+      - alert: CineTrackAutoDeployWaitingForJobs
+        expr: cinetrack_auto_deploy_state{state="waiting_jobs"} == 1
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: Văzute auto-deploy is blocked by a scheduled job
+          description: A scheduled job has held jobs/activity.lock for an hour. Find the process with "fuser" and read its log before stopping it.
+
+      # Cron runs a copy of the repository, and that copy must be the revision
+      # of the containers. They were seven commits apart on 2026-12-29.
+      - alert: CineTrackJobsReleaseOutOfSync
+        expr: cinetrack_jobs_release_success == 0 or absent(cinetrack_jobs_release_success)
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: Văzute scheduled jobs do not run the deployed revision
+          description: The import, hydration, backup and other cron jobs run a different revision than the backend container. Read auto-deploy.log.
+
       # Needs a person: the images cannot ship until the vhost is installed by
       # hand, so this state does not clear itself.
       - alert: CineTrackAutoDeployNeedsVhost

@@ -11,7 +11,11 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORK_DIR="$(mktemp -d)"
-cleanup() { rm -rf -- "$WORK_DIR"; }
+cleanup() {
+  # Released job copies are read-only on purpose.
+  chmod -R u+w "$WORK_DIR"
+  rm -rf -- "$WORK_DIR"
+}
 trap cleanup EXIT
 
 FAILURES=0
@@ -35,11 +39,38 @@ cat > "$REPO/scripts/provision_db_role.sh" <<'PROV'
 exit 0
 PROV
 chmod +x "$REPO/scripts/provision_db_role.sh"
+# The jobs cron runs. Each one prints the revision marker of its own release,
+# so a test can tell which release a run really used.
+cp "$ROOT_DIR/scripts/run_job.sh" "$REPO/scripts/run_job.sh"
+SHELL_JOBS=(auto_deploy backup_restore_drill backup_to_r2 check_deploy_drift
+  hydrate_tmdb_catalog monitoring_watchdog sync_release_schedules)
+for job in "${SHELL_JOBS[@]}"; do
+  cat > "$REPO/scripts/$job.sh" <<'JOB'
+#!/usr/bin/env bash
+cat "$(dirname "${BASH_SOURCE[0]}")/marker"
+JOB
+done
+printf '#!/usr/bin/env python3\nimport json\n' > "$REPO/scripts/indexnow_submit.py"
+# Stands for the import: it reads its release, waits to be told to go on, and
+# reads the release again.
+cat > "$REPO/scripts/sync_tmdb_catalog.py" <<'JOB'
+#!/usr/bin/env python3
+import os, pathlib, time
+marker = pathlib.Path(__file__).with_name("marker")
+print(marker.read_text().strip(), os.environ["ENV_FILE"], flush=True)
+gate = os.environ.get("IMPORT_GATE")
+while gate and not os.path.exists(gate):
+    time.sleep(0.05)
+print(marker.read_text().strip(), flush=True)
+JOB
+chmod +x "$REPO"/scripts/*
+printf 'base\n' > "$REPO/scripts/marker"
 git -C "$REPO" add -A
 git -C "$REPO" commit --quiet -m "base"
 BASE="$(git -C "$REPO" rev-parse HEAD)"
 
 printf 'fn main() {}\n' > "$REPO/backend/main.rs"
+printf 'code-only\n' > "$REPO/scripts/marker"
 git -C "$REPO" add -A
 git -C "$REPO" commit --quiet -m "code only, no schema"
 CODE_ONLY="$(git -C "$REPO" rev-parse HEAD)"
@@ -59,6 +90,11 @@ git -C "$REPO" add -A
 git -C "$REPO" commit --quiet -m "changes the alert rules"
 RULES_CHANGED="$(git -C "$REPO" rev-parse HEAD)"
 
+printf '#!/usr/bin/env python3\nimport no_such_module_here\n' > "$REPO/scripts/indexnow_submit.py"
+git -C "$REPO" add -A
+git -C "$REPO" commit --quiet -m "a job needs a module this host does not have"
+JOB_BROKEN="$(git -C "$REPO" rev-parse HEAD)"
+
 STUB_DIR="$WORK_DIR/bin"
 mkdir -p "$STUB_DIR"
 
@@ -73,7 +109,20 @@ case "$1" in
     if [[ "$*" == *Mounts* ]]; then printf '%s\n' "${STUB_PROM_MOUNT:-}"; exit 0; fi
     if [[ "$*" == *State.Running* ]]; then printf '%s\n' "${STUB_PROM_RUNNING:-true}"; exit 0; fi
     if [[ "$*" == *Config.Image* ]]; then printf '%s\n' "${STUB_PROM_IMAGE-prom/prometheus:running}"; exit 0; fi
+    if [[ "$*" == *'{{.Image}}'* ]]; then printf 'sha256:running-%s\n' "${*: -1}"; exit 0; fi
+    # After the swap the containers report the new revision, and after a
+    # rollback the old one again.
+    if [[ "${STUB_SWAPS:-1}" == 1 ]] && grep -q ' up -d$' "$STUB_ACTIONS" \
+        && ! grep -q 'tag cinetrack-backend:rollback cinetrack-backend:latest' "$STUB_ACTIONS"; then
+      printf '%s' "$STUB_TARGET"; exit 0
+    fi
     printf '%s' "${STUB_DEPLOYED_REVISION:-}"; exit 0 ;;
+  compose)
+    # Which step of the release fails, by a word of its command line.
+    if [[ -n "${STUB_COMPOSE_FAILS:-}" && "$*" == *"$STUB_COMPOSE_FAILS" ]] \
+        && ! grep -q 'tag cinetrack-backend:rollback cinetrack-backend:latest' "$STUB_ACTIONS"; then
+      exit 1
+    fi ;;
   image)   exit 0 ;;   # `image inspect`: the saved images exist
   run)     [[ "$*" == *promtool* ]] && exit "${STUB_PROMTOOL_EXIT:-0}" ;;
   # The real page is hundreds of kilobytes, and the reload line comes early.
@@ -115,10 +164,19 @@ case "$url" in
   http://127.0.0.1:*) mode="${STUB_HEALTHY:-1}" ;;
   *)                  mode="${STUB_EDGE_HEALTHY:-1}" ;;
 esac
+# The page names one script, the way the built index.html does.
+answer() {
+  case "$url" in
+    *:8091/) printf '<script type="module" src="/assets/index-abc.js"></script>\n' ;;
+    *:8091/assets/*) [[ "${STUB_ASSET_MISSING:-0}" == 1 ]] \
+        && ! grep -q "tag cinetrack-backend:rollback cinetrack-backend:latest" "$STUB_ACTIONS" && exit 22 ;;
+  esac
+  exit 0
+}
 case "$mode" in
-  1) exit 0 ;;
+  1) answer ;;
   recover)
-    grep -q "tag cinetrack-backend:rollback cinetrack-backend:latest" "$STUB_ACTIONS" && exit 0
+    grep -q "tag cinetrack-backend:rollback cinetrack-backend:latest" "$STUB_ACTIONS" && answer
     exit 22 ;;
   *) exit 22 ;;
 esac
@@ -130,13 +188,23 @@ chmod +x "$STUB_DIR/curl"
 ACTIONS="$WORK_DIR/actions.log"
 MONITORING_DIR="$WORK_DIR/state/monitoring/prometheus"
 MONITORING_METRICS="$WORK_DIR/monitoring.prom"
+JOBS_DIR="$WORK_DIR/state/jobs"
+JOBS_METRICS="$WORK_DIR/jobs.prom"
 
 run_deploy() {
   local metrics="$WORK_DIR/metrics.prom"
   rm -f "$metrics" "$ACTIONS"
   touch "$ACTIONS"
+  # Most cases below reuse one commit; only the ones about memory keep it.
+  [[ "${KEEP_FAILED:-0}" == 1 ]] || rm -f "$WORK_DIR/state/auto_deploy.failed"
   PATH="$STUB_DIR:$PATH" \
   STUB_ACTIONS="$ACTIONS" \
+  STUB_TARGET="$1" \
+  STUB_SWAPS="${STUB_SWAPS:-1}" \
+  STUB_COMPOSE_FAILS="${STUB_COMPOSE_FAILS:-}" \
+  STUB_ASSET_MISSING="${STUB_ASSET_MISSING:-0}" \
+  AUTO_DEPLOY_JOBS_METRICS_FILE="$JOBS_METRICS" \
+  AUTO_DEPLOY_JOBS_WAIT="${JOBS_WAIT:-5}" \
   AUTO_DEPLOY_REPO_DIR="$REPO" \
   AUTO_DEPLOY_BRANCH="$1" \
   AUTO_DEPLOY_REPO_SLUG="owner/repo" \
@@ -714,6 +782,191 @@ if is_state "$out" deployed; then
   pass "the lock is free again once the other run ends"
 else
   fail "a released lock still blocked the next run"
+fi
+
+# ── A release is the page and its bundle, on the revision asked for ─────
+out="$(STUB_ASSET_MISSING=1 run_deploy "$CODE_ONLY" "$BASE" "$GREEN" "$NO_STATUS" 1)"
+if is_state "$out" rolled_back; then
+  pass "a page whose script is missing is not a healthy release"
+else
+  fail "a release without its script was accepted: $(grep ' 1$' <<<"$out" | head -1)"
+fi
+
+out="$(STUB_SWAPS=0 run_deploy "$CODE_ONLY" "$BASE" "$GREEN" "$NO_STATUS" 1)"
+if is_state "$out" rolled_back; then
+  pass "healthy containers on the old revision are not a deploy"
+else
+  fail "the old revision was reported as the new one: $(grep ' 1$' <<<"$out" | head -1)"
+fi
+
+# `compose up` fails when a container cannot start. Under `set -e` that ended
+# the script on the spot, before the rollback.
+out="$(STUB_COMPOSE_FAILS=" up -d" run_deploy "$CODE_ONLY" "$BASE" "$GREEN" "$NO_STATUS" recover)"
+if is_state "$out" rolled_back; then
+  pass "a container that cannot start is rolled back"
+else
+  fail "a failed start skipped the rollback: $(grep ' 1$' <<<"$out" | head -1)"
+fi
+
+# What is saved for the rollback is what runs, not whatever `:latest` names.
+if grep -q 'tag sha256:running-cinetrack-backend-1 cinetrack-backend:rollback' "$ACTIONS"; then
+  pass "the rollback image is the one the container runs"
+else
+  fail "the rollback image did not come from the container: $(grep ':rollback$' "$ACTIONS")"
+fi
+
+out="$(STUB_COMPOSE_FAILS="build backend frontend" run_deploy "$CODE_ONLY" "$BASE" "$GREEN" "$NO_STATUS" 1)"
+if is_state "$out" failed && ! grep -q ' up -d$' "$ACTIONS"; then
+  pass "a build that breaks is reported and replaces nothing"
+else
+  fail "a broken build was not reported: $(grep ' 1$' <<<"$out" | head -1)"
+fi
+out="$(STUB_COMPOSE_FAILS="run --rm migrate" run_deploy "$WITH_MIGRATION" "$CODE_ONLY" "$GREEN" "$NO_STATUS" 1)"
+if is_state "$out" failed && ! grep -q ' up -d$' "$ACTIONS"; then
+  pass "a migration that fails is reported and replaces nothing"
+else
+  fail "a failed migration was not reported: $(grep ' 1$' <<<"$out" | head -1)"
+fi
+
+# ── The same bad commit is not shipped twice ────────────────────────────
+#
+# Cron comes back in ten minutes, the commit is still green, and each attempt
+# takes production down for as long as the health check waits.
+run_deploy "$CODE_ONLY" "$BASE" "$GREEN" "$NO_STATUS" recover >/dev/null
+out="$(KEEP_FAILED=1 run_deploy "$CODE_ONLY" "$BASE" "$GREEN" "$NO_STATUS" 1)"
+if is_state "$out" rolled_back && ! grep -q build "$ACTIONS"; then
+  pass "a revision that was rolled back is not tried again"
+else
+  fail "a rolled back revision was deployed again: $(grep ' 1$' <<<"$out" | head -1)"
+fi
+out="$(KEEP_FAILED=1 run_deploy "$WITH_MIGRATION" "$BASE" "$GREEN" "$NO_STATUS" 1)"
+if is_state "$out" deployed && [[ ! -e "$WORK_DIR/state/auto_deploy.failed" ]]; then
+  pass "the next commit is deployed and clears the record"
+else
+  fail "a new commit did not get past an old failure"
+fi
+
+# Containers left on a broken revision are not `idle` because the revision
+# matches; the alert has to stay until they answer.
+run_deploy "$WITH_MIGRATION" "$CODE_ONLY" "$GREEN" "$NO_STATUS" 0 >/dev/null
+out="$(KEEP_FAILED=1 run_deploy "$WITH_MIGRATION" "$WITH_MIGRATION" "$GREEN" "$NO_STATUS" 0)"
+if is_state "$out" stuck; then
+  pass "a stuck release stays stuck on the next run"
+else
+  fail "a stuck release turned into: $(grep ' 1$' <<<"$out" | head -1)"
+fi
+out="$(KEEP_FAILED=1 run_deploy "$WITH_MIGRATION" "$WITH_MIGRATION" "$GREEN" "$NO_STATUS" 1)"
+if is_state "$out" idle; then
+  pass "a stuck release that a person repaired goes back to idle"
+else
+  fail "a repaired release is still reported as failed"
+fi
+
+# ── Cron runs the release that is live ──────────────────────────────────
+#
+# Nine scheduled scripts ran from a checkout no deploy ever updated.
+jobs_success() { awk '$1 == "cinetrack_jobs_release_success" {print $2}' "$JOBS_METRICS" 2>/dev/null; }
+run_job() { CINETRACK_JOBS_DIR="$JOBS_DIR" "$JOBS_DIR/current/scripts/run_job.sh" "$@"; }
+reset_jobs() {
+  [[ -d "$JOBS_DIR" ]] && chmod -R u+w "$JOBS_DIR"
+  rm -rf "$JOBS_DIR" "$JOBS_METRICS"
+}
+
+reset_jobs
+run_deploy "$BASE" "$BASE" "$GREEN" "$NO_STATUS" 1 >/dev/null
+if [[ "$(run_job hydrate_tmdb_catalog.sh)" == base && "$(jobs_success)" == 1 ]]; then
+  pass "the first run gives cron the revision in production"
+else
+  fail "no jobs release after the first run"
+fi
+
+out="$(run_deploy "$CODE_ONLY" "$BASE" "$GREEN" "$NO_STATUS" 1)"
+if is_state "$out" deployed && [[ "$(run_job hydrate_tmdb_catalog.sh)" == code-only \
+    && "$(sed -n 's/^revision=//p' "$JOBS_DIR/current/RELEASE")" == "$CODE_ONLY" ]]; then
+  pass "a successful deploy moves the scheduled jobs with it"
+else
+  fail "the jobs run '$(run_job hydrate_tmdb_catalog.sh)' after a deploy"
+fi
+if [[ "$(run_job sync_tmdb_catalog.py | head -1)" == "code-only $REPO/.env.prod" ]] \
+    && [[ -z "$(find "$JOBS_DIR" -name '.env*')" ]]; then
+  pass "a job reads its settings from the one file that holds them"
+else
+  fail "the jobs release changed where settings come from"
+fi
+
+reset_jobs
+run_deploy "$BASE" "$BASE" "$GREEN" "$NO_STATUS" 1 >/dev/null
+out="$(run_deploy "$CODE_ONLY" "$BASE" "$GREEN" "$NO_STATUS" recover)"
+if is_state "$out" rolled_back && [[ "$(run_job hydrate_tmdb_catalog.sh)" == base && "$(jobs_success)" == 1 ]]; then
+  pass "a deploy that rolls back leaves the jobs on the revision it returned to"
+else
+  fail "after a rollback the jobs run '$(run_job hydrate_tmdb_catalog.sh)'"
+fi
+
+out="$(run_deploy "$JOB_BROKEN" "$BASE" "$GREEN" "$NO_STATUS" 1)"
+if is_state "$out" failed && ! grep -q build "$ACTIONS" \
+    && [[ "$(run_job hydrate_tmdb_catalog.sh)" == base ]]; then
+  pass "a job this host cannot run stops the deploy before it starts"
+else
+  fail "a release with a broken job went out: $(grep ' 1$' <<<"$out" | head -1)"
+fi
+
+# Put back by hand: the containers say the old revision, so cron follows.
+run_deploy "$CODE_ONLY" "$BASE" "$GREEN" "$NO_STATUS" 1 >/dev/null
+run_deploy "$BASE" "$BASE" "$GREEN" "$NO_STATUS" 1 >/dev/null
+if [[ "$(run_job hydrate_tmdb_catalog.sh)" == base ]]; then
+  pass "the jobs follow containers that were put back by hand"
+else
+  fail "containers and jobs run different revisions after a manual rollback"
+fi
+
+# ── A running import keeps its files, and is never cut off ──────────────
+reset_jobs
+run_deploy "$BASE" "$BASE" "$GREEN" "$NO_STATUS" 1 >/dev/null
+IMPORT_GATE="$WORK_DIR/gate" run_job sync_tmdb_catalog.py > "$WORK_DIR/import.log" &
+import_pid=$!
+for _ in $(seq 100); do [[ -s "$WORK_DIR/import.log" ]] && break; sleep 0.05; done
+out="$(JOBS_WAIT=0 run_deploy "$CODE_ONLY" "$BASE" "$GREEN" "$NO_STATUS" 1)"
+if is_state "$out" waiting_jobs && ! grep -qE ' up -d$|migrate' "$ACTIONS" && kill -0 "$import_pid"; then
+  pass "a deploy leaves the containers alone while an import runs"
+else
+  fail "a deploy went ahead during an import: $(grep ' 1$' <<<"$out" | head -1)"
+fi
+( sleep 1; touch "$WORK_DIR/gate" ) &
+out="$(JOBS_WAIT=30 run_deploy "$CODE_ONLY" "$BASE" "$GREEN" "$NO_STATUS" 1)"
+wait "$import_pid" && import_status=0 || import_status=$?
+if is_state "$out" deployed && [[ "$import_status" == 0 \
+    && "$(cut -d' ' -f1 "$WORK_DIR/import.log" | sort -u)" == base ]]; then
+  pass "it waits for the import, which saw one release from start to end"
+else
+  fail "the import ended with $import_status and saw: $(tr '\n' ' ' < "$WORK_DIR/import.log")"
+fi
+
+# A job that starts while a deploy holds the lock runs the release that wins.
+exec {held_lock}<>"$JOBS_DIR/activity.lock"
+flock -x "$held_lock"
+run_job hydrate_tmdb_catalog.sh > "$WORK_DIR/late.log" {held_lock}>&- &
+late_pid=$!
+sleep 0.3
+[[ -s "$WORK_DIR/late.log" ]] && fail "a job started in the middle of a deploy"
+ln -sfn "releases/$BASE" "$JOBS_DIR/.current.new" && mv -T "$JOBS_DIR/.current.new" "$JOBS_DIR/current"
+exec {held_lock}>&-
+wait "$late_pid" || true
+if [[ "$(cat "$WORK_DIR/late.log")" == base ]]; then
+  pass "a job that waited for a deploy runs the release that is live afterwards"
+else
+  fail "a job that waited ran '$(cat "$WORK_DIR/late.log")'"
+fi
+
+if (( $(find "$JOBS_DIR/releases" -mindepth 1 -maxdepth 1 | wc -l) == 2 )); then
+  pass "the live release and the one before it are kept, nothing else"
+else
+  fail "releases on disk: $(find "$JOBS_DIR/releases" -mindepth 1 -maxdepth 1 -printf '%f ')"
+fi
+if run_job ../../../etc/passwd >/dev/null 2>&1; then
+  fail "run_job.sh started something that is not a scheduled job"
+else
+  pass "only the scheduled jobs can be started"
 fi
 
 if (( FAILURES > 0 )); then
